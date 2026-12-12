@@ -67,6 +67,8 @@ IFS=. read -r major minor patch <<V
 $VERSION
 V
 code=$((major * 10000 + minor * 100 + ${patch:-0}))
+# The Files picker needs an explicit MIME type for .md on older tablets.
+export DOT_TABLET_TEXT_EXPORT=1
 # shellcheck disable=SC2086 # $sign is two words or none
 android_tab/build/gogio -target android -arch "$ARCH" -minsdk 28 -targetsdk 34 \
 	-name "Dot for Tablet" -appid app.dot.tablet -version "$VERSION.$code" $sign \

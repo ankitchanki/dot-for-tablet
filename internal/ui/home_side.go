@@ -126,12 +126,16 @@ func (a *App) sideTop(rail bool) []sidePart {
 	row := func(key string, c *widget.Clickable, g glyph, label string, look sideLook) sidePart {
 		return sidePart{key, func(gtx C) D { return a.sideRow(gtx, c, g, label, rail, look) }}
 	}
+	openLabel := "Open…"
+	if touchUI {
+		openLabel = "Open / Import…"
+	}
 	parts := []sidePart{
 		{w: func(gtx C) D { return a.sideBrand(gtx, rail) }},
 		{"new", func(gtx C) D { return a.sideNew(gtx, rail) }},
 		vgap(6),
 		row("pdf", &h.pdfBtn, gPDF, "Annotate PDF", sideLook{}),
-		row("open", &h.openBtn, iconGlyph(iconsFolder), "Open…", sideLook{}),
+		row("open", &h.openBtn, iconGlyph(iconsFolder), openLabel, sideLook{}),
 	}
 	if a.path != "" || !isEmpty(a.doc) {
 		parts = append(parts, row("", &h.backBtn, gUndo, "Back to "+a.baseName(), sideLook{}))

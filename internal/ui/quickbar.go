@@ -125,9 +125,10 @@ func (a *App) quickPenType(gtx C, st ink.Style) D {
 
 // quickState is the bar's own state, kept on App.
 type quickState struct {
-	quickMore widget.Clickable
-	quickList widget.List
-	styleFull bool // More was tapped: the full panel shows
+	exportMD, exportHTML widget.Clickable // tablet typed-text exports
+	quickMore            widget.Clickable
+	quickList            widget.List
+	styleFull            bool // More was tapped: the full panel shows
 
 	goHomeBtn widget.Clickable // Home, beside undo and redo (tablets and phones)
 

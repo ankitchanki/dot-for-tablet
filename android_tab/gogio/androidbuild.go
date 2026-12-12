@@ -147,7 +147,38 @@ func buildAndroid(tmpDir string, bi *buildInfo) error {
 		return err
 	}
 
-	if err := compileAndroid(tmpDir, tools, bi); err != nil {
+	var extraJava []string
+	if os.Getenv("DOT_TABLET_TEXT_EXPORT") == "1" {
+		// Use a temporary copy of the pinned explorer source rather than
+		// editing the module cache or packaging a second copy of its class.
+		for i, jar := range extraJars {
+			if filepath.Base(jar) != "explorer_android.jar" {
+				continue
+			}
+			src, err := os.ReadFile(filepath.Join(filepath.Dir(jar), "explorer_android.java"))
+			if err != nil {
+				return err
+			}
+			const original = "intent.setType(MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase()));"
+			const explicit = `if ("md".equalsIgnoreCase(ext)) intent.setType("text/markdown");
+                else if ("html".equalsIgnoreCase(ext)) intent.setType("text/html");
+                else ` + original
+			if bytes.Count(src, []byte(original)) != 1 {
+				return errors.New("explorer's document export changed: review tablet MIME types")
+			}
+			dest := filepath.Join(tmpDir, "explorer_android.java")
+			if err := os.WriteFile(dest, bytes.Replace(src, []byte(original), []byte(explicit), 1), 0600); err != nil {
+				return err
+			}
+			extraJars = append(extraJars[:i], extraJars[i+1:]...)
+			extraJava = append(extraJava, dest)
+			break
+		}
+		if len(extraJava) == 0 {
+			return errors.New("tablet build missing explorer_android.jar")
+		}
+	}
+	if err := compileAndroid(tmpDir, tools, bi, extraJava); err != nil {
 		return err
 	}
 	switch *buildMode {
@@ -180,7 +211,7 @@ func buildAndroid(tmpDir string, bi *buildInfo) error {
 	}
 }
 
-func compileAndroid(tmpDir string, tools *androidTools, bi *buildInfo) (err error) {
+func compileAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJava []string) (err error) {
 	androidHome := os.Getenv("ANDROID_HOME")
 	if androidHome == "" {
 		return errors.New("ANDROID_HOME is not set. Please point it to the root of the Android SDK")
@@ -264,6 +295,7 @@ func compileAndroid(tmpDir string, tools *androidTools, bi *buildInfo) (err erro
 			"-d", classes,
 		)
 		javac.Args = append(javac.Args, javaFiles...)
+		javac.Args = append(javac.Args, extraJava...)
 		builds.Go(func() error {
 			_, err := runCmd(javac)
 			return err

@@ -160,6 +160,12 @@ func (a *App) handleClicks(gtx C) {
 			actions[i]()
 		}
 	}
+	if touchUI && a.exportMD.Clicked(gtx) {
+		a.exportTypedNotes(".md")
+	}
+	if touchUI && a.exportHTML.Clicked(gtx) {
+		a.exportTypedNotes(".html")
+	}
 	if a.menuSettings.Clicked(gtx) {
 		a.showMenu = false
 		a.openSettings()

@@ -887,12 +887,25 @@ func (a *App) newNotebook() {
 }
 
 func (a *App) doOpen() {
+	exts := []string{"dott", "ink", "xopp", "xoj", "pdf"}
+	var dir, format string
+	if touchUI {
+		// Keep Files unrestricted: providers may identify Markdown as
+		// text/markdown, text/plain or just application/octet-stream.
+		exts = append(exts, "md", "markdown", "html", "htm")
+		dir, format = a.cfg.Dir(), a.newExt()
+	}
 	a.async(func() func() {
-		rc, err := a.chooseFile("dott", "ink", "xopp", "xoj", "pdf")
+		rc, err := a.chooseFile(exts...)
 		if err != nil {
 			return a.pickFailed(err)
 		}
 		defer rc.Close()
+		if touchUI {
+			if imported := a.importTextNote(rc, pickedName(rc, ""), dir, format); imported != nil {
+				return imported
+			}
+		}
 		name := pickedPath(rc)
 		if name == "" && touchUI { // Android: no path, so open a copy kept with the notebooks
 			if n := pickedName(rc, ""); n != "" {

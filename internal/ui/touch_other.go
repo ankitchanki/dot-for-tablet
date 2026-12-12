@@ -2,6 +2,11 @@
 
 package ui
 
+import "io"
+
+// The desktop Open command never imports tablet notes.
+func (*App) importTextNote(io.Reader, string, string, string) func() { return nil }
+
 // touchUI is off on desktops.
 const touchUI = false
 

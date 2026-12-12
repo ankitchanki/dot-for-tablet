@@ -1329,6 +1329,12 @@ func (a *App) menuCard(gtx C) D {
 				continue
 			}
 			ch = append(ch, layout.Rigid(func(gtx C) D { return a.menuRow(gtx, &a.menuItems[i], it.g, it.label, it.key) }))
+			if touchUI && i == 12 { // immediately after PDF and PNG
+				ch = append(ch,
+					layout.Rigid(func(gtx C) D { return a.menuRow(gtx, &a.exportMD, gExport, "Export text as Markdown…", "") }),
+					layout.Rigid(func(gtx C) D { return a.menuRow(gtx, &a.exportHTML, gExport, "Export text as HTML…", "") }),
+				)
+			}
 		}
 		ch = append(ch,
 			layout.Rigid(func(gtx C) D { return a.menuRow(gtx, &a.menuSettings, gSettings, "Settings", keyLabel(actSettings)) }),

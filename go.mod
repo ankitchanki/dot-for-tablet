@@ -21,7 +21,8 @@ require (
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jolestar/go-commons-pool/v2 v2.1.2 // indirect
-	golang.org/x/net v0.61.0 // indirect
+	github.com/yuin/goldmark v1.7.13
+	golang.org/x/net v0.61.0
 	golang.org/x/text v0.44.0 // indirect
 )
 
