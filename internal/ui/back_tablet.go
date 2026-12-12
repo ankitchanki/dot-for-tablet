@@ -13,11 +13,15 @@ const (
 	backSettings
 	backRecall
 	backStudy
+	backFeatureGuide
 )
 
 // Settings has two real destinations. Other screens keep Android's
 // normal Back, including cross-task and back-to-launcher previews.
 func (a *App) backDestination() backRoute {
+	if a.featureGuide.open || a.pane != nil && a.pane.featureGuide.open {
+		return backFeatureGuide
+	}
 	if a.recall.mode != recallOff && !a.home {
 		return backRecall
 	}
@@ -64,7 +68,7 @@ func (g backGesture) apply(a *App, route backRoute) {
 		return
 	}
 	if !g.commit {
-		if !motionOff && route != backRecall && route != backStudy {
+		if !motionOff && route != backRecall && route != backStudy && route != backFeatureGuide {
 			if route == backSettings {
 				a.guideShift = g.progress
 			} else {
@@ -80,6 +84,12 @@ func (g backGesture) apply(a *App, route backRoute) {
 		a.settingsUI.over = false
 	case backSettings:
 		a.penDock.guide = false
+	case backFeatureGuide:
+		if a.featureGuide.open {
+			a.featureGuide.open = false
+		} else if a.pane != nil {
+			a.pane.featureGuide.open = false
+		}
 	case backRecall:
 		a.recall.closing = true
 	case backStudy:

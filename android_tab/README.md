@@ -41,6 +41,9 @@ adb install -r android_tab/build/dot-android-tab.apk
 
 ## Tablet controls
 
+- The Library offers a skippable **Feature guide** on first use. Reopen it under
+  **Settings → About** at any time; it does not enable PenDock, OCR, or diagnostics.
+
 - A stylus writes with supported pressure and tilt, even on first contact.
   Fingers never draw or erase: one finger pans and two pinch to zoom. A two-finger tap undoes;
   three-finger tap redoes.

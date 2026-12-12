@@ -85,3 +85,7 @@ Use the ID or the feature name if a change needs to be revised or removed.
 - Page setup has fast layer switching and visibility; hidden work stays in
   the notebook and out of exports.
 - No cloud sync or automatic handwriting recognition is enabled in this build.
+
+### v0.16.20 public preview
+
+- Offer a skippable first-run feature guide from the tablet Library. Open it again from Settings → About → Feature guide. The guide does not enable PenDock, start diagnostics, or require an account.

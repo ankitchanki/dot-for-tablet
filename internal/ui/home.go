@@ -317,6 +317,14 @@ func (a *App) loadThumbs(gen int64, todo []*noteInfo) {
 }
 
 func (a *App) homeClicks(gtx C) {
+	if touchUI && a.offerTabletFeatureGuide() {
+		if a.featureGuide.welcomeOpen.Clicked(gtx) {
+			a.openTabletFeatureGuide()
+		}
+		if a.featureGuide.welcomeDismiss.Clicked(gtx) {
+			a.markTabletGuideSeen()
+		}
+	}
 	h := &a.homeUI
 	a.templateClicks(gtx)
 	// Clicks are read before Home is drawn: drawing a button uses up its

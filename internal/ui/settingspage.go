@@ -163,6 +163,9 @@ func (a *App) settingsClicks(gtx C) {
 
 	keep := func() { settings.Save(a.collectSettings()) }
 	if touchUI {
+		if a.featureGuide.settingsOpen.Clicked(gtx) {
+			a.openTabletFeatureGuide()
+		}
 		a.penDockSettingsClicks(gtx)
 		a.diagnosticClicks(gtx)
 		a.toolbarSettingsClicks(gtx)
@@ -337,7 +340,7 @@ func (a *App) settingsClicks(gtx C) {
 func (a *App) resetSettings() {
 	old, d := a.cfg, settings.Default()
 	d.SaveDir, d.Recent, d.RecentColors, d.PenFavs, d.Keys = old.SaveDir, old.Recent, old.RecentColors, old.PenFavs, old.Keys
-	d.TourDone, d.HomeTourDone = old.TourDone, old.HomeTourDone
+	d.TourDone, d.HomeTourDone, d.TabletGuideSeen = old.TourDone, old.HomeTourDone, old.TabletGuideSeen
 	d.SearchIntroDone, d.NotesSeen = old.SearchIntroDone, old.NotesSeen
 	a.cfg = d
 	a.applySettings()
@@ -517,6 +520,7 @@ func (a *App) settingsView(gtx C) D {
 	}}
 
 	if touchUI {
+		about.rows = append(about.rows, setting{"Feature guide", "Reading, writing and managing your files.", button(&a.featureGuide.settingsOpen, gHelp, "Open guide")})
 		about.rows = a.diagnosticRows(about.rows)
 		writing.rows = append(writing.rows, setting{"PenDock", "Replace the main toolbar with an optional writing dock.", a.penDockControls})
 		if s.livePenPreviewAvailable {

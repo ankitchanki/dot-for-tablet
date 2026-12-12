@@ -100,7 +100,8 @@ type Settings struct {
 	// TourDone is set once the first-run tour is finished or skipped.
 	TourDone bool
 	// HomeTourDone: the same for Home's tour (where notebooks are kept).
-	HomeTourDone bool `json:",omitempty"`
+	HomeTourDone    bool `json:",omitempty"`
+	TabletGuideSeen bool `json:",omitempty"`
 	// SearchIntroDone: the card on Home saying ⌘P (Ctrl+P) searches
 	// everything has been seen.
 	SearchIntroDone bool `json:",omitempty"`
@@ -192,10 +193,11 @@ func Save(s Settings) error {
 	if err != nil {
 		return err
 	}
-	if !s.TourDone || !s.HomeTourDone { // once any window finished a tour, it stays done
+	if !s.TourDone || !s.HomeTourDone || !s.TabletGuideSeen { // once any window finished a tour, it stays done
 		old := Load()
 		s.TourDone = s.TourDone || old.TourDone
 		s.HomeTourDone = s.HomeTourDone || old.HomeTourDone
+		s.TabletGuideSeen = s.TabletGuideSeen || old.TabletGuideSeen
 	}
 	if !s.SearchIntroDone {
 		s.SearchIntroDone = Load().SearchIntroDone

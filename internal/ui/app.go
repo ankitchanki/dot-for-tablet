@@ -375,6 +375,7 @@ type App struct {
 	home                                                bool     // the Home page (all notebooks) is showing
 	homeUI                                              homeState
 	settingsUI                                          settingsState // the Settings page
+	featureGuide                                        tabletFeatureGuideState
 	moves                                               map[*widget.Clickable]move
 	slides                                              map[any]slide
 	exportUI                                            exportState
@@ -1489,7 +1490,7 @@ func (a *App) layout(gtx C) {
 	a.pageChanges()
 	// Each window has its own material theme: keep it on the app's theme.
 	a.th.Palette.Fg, a.th.Palette.Bg = cText, cSurface
-	if !a.homeUI.saving {
+	if !a.homeUI.saving && !a.featureGuide.open {
 		a.handleKeys(gtx)
 	}
 	if !a.homeUI.saving {
@@ -1519,6 +1520,7 @@ func (a *App) layout(gtx C) {
 	}
 
 	if touchUI {
+		defer a.showTabletFeatureGuide(gtx)
 		defer a.showPenDockGuide(gtx)
 	}
 	// Notices come in over everything (writing too).
@@ -1540,7 +1542,9 @@ func (a *App) layout(gtx C) {
 		}
 		a.updateTitle()
 		a.homeView(gtx)
-		a.startHomeTour()
+		if !touchUI {
+			a.startHomeTour()
+		}
 		if a.tourUI.on && a.tourUI.home {
 			drainBlocker(gtx)
 			block(gtx, image.Rectangle{Max: gtx.Constraints.Max}, 0) // only the tour card takes clicks
@@ -1557,7 +1561,9 @@ func (a *App) layout(gtx C) {
 		})
 		return
 	}
-	a.startTour()
+	if !touchUI {
+		a.startTour()
+	}
 	if a.settingsUI.over {
 		a.settingsClicks(gtx)
 	}

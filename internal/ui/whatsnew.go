@@ -39,8 +39,8 @@ type whatsNewUI struct {
 }
 
 func (a *App) showWhatsNew() bool {
-	if !update.Released() || a.cfg.NotesSeen == update.Version || !a.cfg.HomeTourDone || a.tourUI.on || a.isPane ||
-		a.paletteUI.on || a.homeUI.confirmDelete != nil || a.homeUI.tagEdit.path != "" ||
+	if !update.Released() || a.cfg.NotesSeen == update.Version || (!a.cfg.HomeTourDone && !a.cfg.TabletGuideSeen) || a.tourUI.on || a.isPane ||
+		a.featureGuide.open || a.paletteUI.on || a.homeUI.confirmDelete != nil || a.homeUI.tagEdit.path != "" ||
 		a.showSearchIntro() {
 		return false
 	}

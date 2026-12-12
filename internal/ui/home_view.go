@@ -169,6 +169,9 @@ func (a *App) homeMain(gtx C, shown []*noteInfo, query string, rail bool) {
 		parts = append(parts, a.homeGallery)
 	} else {
 		if touchUI && query == "" && a.homeDir() == filepath.Clean(a.cfg.Dir()) {
+			if a.offerTabletFeatureGuide() {
+				parts = append(parts, a.tabletFeatureWelcome)
+			}
 			parts = append(parts, a.homeContinue)
 		}
 		if tags := a.libraryTags(); len(tags) > 0 {
