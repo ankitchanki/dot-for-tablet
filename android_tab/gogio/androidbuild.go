@@ -483,6 +483,7 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 {{end}}{{range .Features}}	<uses-feature android:{{.}} android:required="false"/>
 {{end}}	<application {{.IconSnip}} android:label="{{.AppName}}">
 		<activity android:name="org.gioui.GioActivity"
+			{{if eq .AppID "app.dot.tablet" "app.dot.tablet.forkpreview"}}android:enableOnBackInvokedCallback="true"{{end}}
 			android:label="{{.AppName}}"
 			android:theme="@style/Theme.GioApp"
 			android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|keyboardHidden"

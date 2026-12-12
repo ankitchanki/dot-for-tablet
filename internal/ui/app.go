@@ -415,7 +415,8 @@ type App struct {
 	hoverSeen                                           map[string]time.Time // corner -> last time the pointer was near
 	tourUI                                              tourState
 
-	penDock penDockState // optional tablet tools; empty on desktop
+	backShift, guideShift float32      // signed progress of Android predictive Back
+	penDock               penDockState // optional tablet tools; empty on desktop
 
 	// Colour picking.
 	penPicker, paperPicker         *colorPicker
@@ -573,6 +574,7 @@ func Run(w *app.Window, path string, opts Options) error {
 	// The idle watcher keeps this app; after a swap or a closed left side
 	// another one has the window, so frames are clocked here.
 	idle := a
+	var back windowBack
 	go idle.releaseMemoryWhenIdle()
 	var ops op.Ops
 	for {
@@ -595,6 +597,7 @@ func Run(w *app.Window, path string, opts Options) error {
 			return e.Err
 		case app.ViewEvent:
 			in.Attach(e)
+			back.attach(e)
 		case *app.ClosingEvent:
 			stats.Flush()
 			// Never lose work: save synchronously on close.
@@ -611,9 +614,11 @@ func Run(w *app.Window, path string, opts Options) error {
 			if a.pane != nil {
 				a.pane.drainResults()
 			}
+			back.frame(a)
 			menu.run(gtx, a)
 			menu.layout(scaled(gtx, float32(uiScale)/100), a, menuBarShown(a))
 			menu.note(gtx, a)
+			back.sync(a)
 			t1 := time.Now()
 			e.Frame(gtx.Ops)
 			if os.Getenv("DOT_DEBUG") != "" {

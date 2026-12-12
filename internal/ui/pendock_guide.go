@@ -83,14 +83,14 @@ func (a *App) penDockGuide(gtx C) {
 	}
 	full := gtx.Constraints.Max
 	s.outside.Layout(gtx, func(gtx C) D {
-		paint.FillShape(gtx.Ops, color.NRGBA{A: 0x80}, clip.Rect{Max: full}.Op())
+		paint.FillShape(gtx.Ops, color.NRGBA{A: uint8(0x80 * (1 - max(a.guideShift, -a.guideShift)))}, clip.Rect{Max: full}.Op())
 		return D{Size: full}
 	})
 	w, h := min(full.X-gtx.Dp(20), gtx.Dp(430)), min(full.Y-gtx.Dp(20), gtx.Dp(345))
 	if w <= 0 || h <= 0 {
 		return
 	}
-	defer offset(gtx, (full.X-w)/2, (full.Y-h)/2).Pop()
+	defer offset(gtx, (full.X-w)/2+int(float32(full.X)*a.guideShift*0.7), (full.Y-h)/2).Pop()
 	r := image.Rect(0, 0, w, h)
 	surface(gtx, r, gtx.Dp(18))
 	defer clip.Rect(r).Push(gtx.Ops).Pop()

@@ -51,7 +51,7 @@ func (a *App) homeView(gtx C) D {
 	// or enqueue thumbnails for that hidden grid on every swipe frame.
 	var query string
 	var shown []*noteInfo
-	if !touchUI || !a.settingsUI.on {
+	if !touchUI || !a.settingsUI.on || a.backShift != 0 {
 		query = strings.ToLower(strings.TrimSpace(h.search.Text()))
 		shown, h.pinned = a.notesToShow(query)
 	}
@@ -103,6 +103,17 @@ func (a *App) homeShow(gtx C, shown []*noteInfo, query string, rail bool) {
 	h := &a.homeUI
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 	page := a.homePage()
+	if page == "settings" && a.backShift != 0 {
+		// Draw the real notebook list beneath the outgoing page. A swipe
+		// must never activate the newly exposed cards or search controls.
+		a.backdropCache.draw(gtx, !a.cfg.NoPenArt)
+		a.homeMain(gtx.Disabled(), shown, query, rail)
+		drainBlocker(gtx)
+		block(gtx, image.Rectangle{Max: gtx.Constraints.Max}, 0)
+		defer offset(gtx, int(float32(gtx.Constraints.Max.X)*a.backShift*0.7), 0).Pop()
+		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+		paint.Fill(gtx.Ops, homeBG)
+	}
 	switch page {
 	case "notebooks", "templates", "settings":
 		if touchUI { // the same, kept from frame to frame (backdrop_cache.go)

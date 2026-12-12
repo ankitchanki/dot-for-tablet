@@ -5,10 +5,10 @@ import (
 	"image"
 	"image/color"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -154,9 +154,11 @@ func (a *App) sideTop(rail bool) []sidePart {
 		row("templates", &h.navTemplates, iconGlyph(icons.ActionDashboard), "Templates", sideLook{on: page == "templates"}),
 		row("", &h.statsBtn, gAnalytics, "Analytics", news),
 		row("", &h.boardBtn, gTrophy, "Leaderboard", sideLook{on: page == "leaderboard"}),
-		row("", &h.navSettings, gSettings, "Settings", sideLook{on: page == "settings"}),
-		sidePart{w: a.sideLine},
 	)
+	if !touchUI {
+		parts = append(parts, row("", &h.navSettings, gSettings, "Settings", sideLook{on: page == "settings"}))
+	}
+	parts = append(parts, sidePart{w: a.sideLine})
 	if touchUI { // a tablet: the notebooks live in the app, with no folder to show or choose
 		if !rail && len(h.folders) > 0 {
 			parts = append(parts, sidePart{w: func(gtx C) D { return a.sideHeading(gtx, "Folders") }})
@@ -236,7 +238,7 @@ func (a *App) sideBottom(rail bool) []sidePart {
 		{&h.themeBtn, theme, themeLabel}, {&h.keysBtn, gKeyboard, "Keyboard shortcuts"}, {&h.githubBtn, githubGlyph, "GitHub"},
 	}
 	if touchUI { // a tablet: no keyboard
-		items = slices.Delete(items, 1, 2)
+		items[1] = sideIcon{&h.navSettings, gSettings, "Settings"}
 	}
 	var parts []sidePart
 	row := func(c *widget.Clickable, g glyph, label string, look sideLook) {
@@ -258,12 +260,18 @@ func (a *App) sideBottom(rail bool) []sidePart {
 	parts = append(parts, sidePart{w: a.sideLine}, sidePart{w: func(gtx C) D { return a.sidePerson(gtx, rail) }})
 	if rail {
 		var rows []sidePart
-		for i, it := range items {
+		for _, it := range items {
 			key := ""
-			if i == 1 {
+			active := it.c == &h.navSettings && a.homePage() == "settings"
+			switch it.c {
+			case &h.keysBtn:
 				key = "keys"
+			case &h.themeBtn:
+				key = "theme"
+			case &h.navSettings:
+				key = "settings-shortcut"
 			}
-			rows = append(rows, sidePart{key, func(gtx C) D { return a.sideRow(gtx, it.c, it.g, it.label, true, sideLook{}) }})
+			rows = append(rows, sidePart{key, func(gtx C) D { return a.sideRow(gtx, it.c, it.g, it.label, true, sideLook{on: active}) }})
 		}
 		return append(rows, parts...)
 	}
@@ -282,13 +290,18 @@ type sideIcon struct {
 // sideIcons is a row of small buttons, named in tooltips.
 func (a *App) sideIcons(gtx C, items []sideIcon) D {
 	w, height := gtx.Constraints.Max.X/4, gtx.Dp(30)
+	if touchUI {
+		height = gtx.Dp(42)
+	}
 	for i, it := range items {
 		t := offset(gtx, i*w, 0)
+		semantic.DescriptionOp(it.label).Add(gtx.Ops)
 		it.c.Layout(gtx, func(gtx C) D {
 			size := image.Pt(w, height)
-			hover, press, _ := a.motion(gtx, it.c, false)
+			active := it.c == &a.homeUI.navSettings && a.homePage() == "settings"
+			hover, press, on := a.motion(gtx, it.c, active)
 			defer pressed(gtx, size, press*2).Pop()
-			col := blend(cMuted, cText, hover)
+			col := blend(blend(cMuted, cText, hover), cAccent, on)
 			if hover > 0 {
 				paint.FillShape(gtx.Ops, faded(withAlpha(cText, 0x12), hover), clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(7)).Op(gtx.Ops))
 			}
