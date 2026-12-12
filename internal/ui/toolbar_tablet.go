@@ -285,3 +285,64 @@ func (a *App) tabletInnerPanels(gtx C, r image.Rectangle, edge string) {
 		a.penDockIn(gtx, 0, edge == "left")
 	}
 }
+
+// Leave room for the 44 dp pills, 8 dp gaps, and a little breathing
+// space. On custom layouts use a conservative bound for stacked rows:
+// measuring widgets a second time could consume their input.
+func (a *App) tabletPDFMargins(gtx C) {
+	sz, p := gtx.Constraints.Max, a.cfg.TabletLayout
+	p.Locked = false
+	compact := a.tabletReaderCompact(gtx)
+	custom := !compact && p != (settings.TabletLayout{}) && !a.inSplit && sz.X >= gtx.Dp(330) && sz.Y >= gtx.Dp(285)
+	top, bottom, side := 1, 1, 0
+	if custom {
+		top = 0
+		if p.AlwaysZoom || a.cfg.KeepButtons {
+			if p.ZoomTop {
+				top++
+			} else if p.ZoomLeft || sz.X < gtx.Dp(600) {
+				bottom++
+			}
+		}
+		switch p.Edge {
+		case "left", "right":
+			side = 64
+		case "bottom":
+			bottom++
+		default:
+			top++
+		}
+		if a.cfg.KeepButtons {
+			top++
+		}
+		top = max(1, top)
+	} else if a.cfg.KeepButtons {
+		side = 64 // narrow layouts move actions to a right-hand rail
+	}
+	if compact && (p.AlwaysZoom || a.cfg.KeepButtons) {
+		if p.ZoomTop {
+			top++
+		} else if p.ZoomLeft {
+			bottom++
+		}
+	}
+	above, below := gtx.Dp(unit.Dp(64+52*(top-1))), gtx.Dp(unit.Dp(64+52*(bottom-1)))
+	if a.cfg.PenDock {
+		// A short pane rotates the actual 44 dp cells into a bottom row.
+		// Vertical docks sit inside an extra 10 dp inset on custom layouts.
+		side = 72
+		room := sz.Y - 2*gtx.Dp(76)
+		if custom {
+			side = 82
+			room = sz.Y - above - below
+		}
+		if room < a.penDockSlots()*scaled(gtx, 44.0/36).Dp(36)+2*gtx.Dp(4) {
+			if custom {
+				below += gtx.Dp(56)
+			} else {
+				below = gtx.Dp(132)
+			}
+		}
+	}
+	a.cv.PDFPadding(gtx.Dp(unit.Dp(side)), above, below)
+}

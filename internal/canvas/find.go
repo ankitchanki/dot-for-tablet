@@ -409,7 +409,7 @@ func (c *Canvas) scrollToBox(p *document.Page, box document.Rect) {
 	margin := marginDp * pxPerDp
 	o := c.pageOrigin(i)
 	y := (o.Y + box.Min.Y) * c.scale
-	c.panTarget, c.scrolling = c.clampPanY(margin*2+y-float32(c.view.Y)/3, margin, float32(c.view.Y)), true
+	c.scrollTo(c.clampPanY(margin*2+y-float32(c.view.Y)/3, margin, float32(c.view.Y)))
 	vw := float32(c.view.X)
 	if sx := c.off.X + (o.X+(box.Min.X+box.Max.X)/2)*c.scale; sx < vw*0.1 || sx > vw*0.9 {
 		c.pan.X = (vw-c.contentW*c.scale)/2 + (o.X+(box.Min.X+box.Max.X)/2)*c.scale - vw/2

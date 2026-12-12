@@ -78,6 +78,12 @@ func (e *Extrapolation) Sample(t time.Duration, val float32) {
 	}
 }
 
+// Recent checks for a gap at release using the same cutoff as Estimate.
+// A stationary finger may produce no final movement samples before lift.
+func (e *Extrapolation) Recent(t time.Duration) bool {
+	return len(e.samples) != 0 && t-e.get(0).t < maxSampleGap
+}
+
 // Velocity returns an estimate of the implied velocity and
 // distance for the points sampled, or zero if the estimation method
 // failed.

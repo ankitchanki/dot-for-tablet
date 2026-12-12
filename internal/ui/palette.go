@@ -156,8 +156,7 @@ var paletteSettings = []paletteSetting{
 	{"Notebooks", "First page", "", "default page paper size template"},
 	{"Notebooks", "Save every", "", "autosave auto save interval"},
 	{"Notebooks", "Ask before the Trash", "", "delete confirm"},
-	{"Account", "Google account", "", "sign in log in sign out login"},
-	{"Account", "Profile picture", "", "avatar photo"},
+	{"Profile", "Profile picture", "", "avatar photo"},
 	{"Writing", "Pressure sensitivity", "", "stylus pen pressure tablet"},
 	{"Writing", "Stabiliser", "", "stabilizer smoothing shaky steady"},
 	{"Writing", "Tapered ends", "", "taper thin"},
@@ -167,7 +166,6 @@ var paletteSettings = []paletteSetting{
 	{"Writing", "Eraser removes", "", "eraser whole strokes partial"},
 	{"Writing", "Pen pointer", "", "cursor dot crosshair system mouse"},
 	{"Writing", "Keep buttons in view", "", "hide corners always show"},
-	{"Notifications", "Badges and levels", "", "achievements pop-ups popups"},
 	{"Notifications", "Focus mode reminder", "", "hint"},
 	{"Your data", "Back up notebooks", "", "backup zip export all"},
 	{"Your data", "Recent list", "", "history clear recent files"},
@@ -182,13 +180,13 @@ var paletteSettings = []paletteSetting{
 // picked on Home first, are a page it lists as a section, or repeat another.
 // tabletPaletteSkip are actions a tablet doesn't offer: focus mode is left
 // with a key, and there are no windows or keyboard.
-var tabletPaletteSkip = map[action]bool{actFocus: true, actHelp: true, actNewWindow: true, actNoteWindow: true, actNoteReveal: true}
+var tabletPaletteSkip = map[action]bool{actFocus: true, actHelp: true, actNewWindow: true, actNoteWindow: true}
 
 var paletteSkip = map[action]bool{
 	actPalette: true, actRedoAlt: true, actHome: true, actSettings: true, actHelp: true,
-	actGoNotebooks: true, actGoTemplates: true, actGoAnalytics: true, actGoBoard: true,
+	actGoNotebooks: true, actGoTemplates: true,
 	actNoteOpen: true, actNoteWindow: true, actNotePin: true, actNoteTags: true,
-	actNoteRename: true, actNoteCopy: true, actNoteReveal: true, actNoteTrash: true,
+	actNoteRename: true, actNoteCopy: true, actNoteTrash: true,
 }
 
 // paletteWords are other words that find an action.
@@ -215,7 +213,8 @@ func (a *App) paletteAll() []paletteItem {
 	home := func(then func(a *App)) func(a *App, gtx C) {
 		return func(a *App, gtx C) {
 			if !a.home {
-				a.goHome()
+				a.goHomeThen(then)
+				return
 			}
 			then(a)
 		}
@@ -245,10 +244,6 @@ func (a *App) paletteAll() []paletteItem {
 				a.homeUI.gallery, a.homeUI.list.Position = true, layout.Position{}
 				a.homeUI.search.SetText("")
 			})},
-		{kind: palSection, label: "Analytics", where: "Home", words: "stats statistics streak badges recaps levels", icon: gAnalytics, key: homeKey(actGoAnalytics),
-			run: home(func(a *App) { a.openStats() })},
-		{kind: palSection, label: "Leaderboard", where: "Home", words: "ranking scores", icon: gTrophy, key: homeKey(actGoBoard),
-			run: home(func(a *App) { a.openBoard() })},
 		{kind: palSection, label: "Settings", words: "preferences options", icon: gSettings, key: keyLabel(actSettings),
 			run: func(a *App, gtx C) { a.openSettings() }},
 		{kind: palSection, label: "Keyboard shortcuts", words: "keys hotkeys keybindings", icon: gKeyboard, key: keyLabel(actHelp),
@@ -293,7 +288,16 @@ func (a *App) paletteAll() []paletteItem {
 				}
 			}})
 	}
+	if touchUI && !a.home && a.cv.CanAddPDFSticky() {
+		items = append(items, paletteItem{kind: palAction, label: "Open current PDF page notes", where: "PDF", words: "writing split companion study", icon: gPageNotes,
+			run: func(a *App, _ C) { a.openPDFPageNotes(a.doc.Pages[a.cv.Current()]) }})
+		items = append(items, paletteItem{kind: palAction, label: "Add PDF sticky note", where: "PDF", words: "comment note annotation", icon: gPDFSticky,
+			run: func(a *App, gtx C) { a.startPDFSticky(gtx) }})
+	}
 	for _, s := range paletteSettings {
+		if touchUI && tabletSkips[s.name] {
+			continue // a result must always lead to a visible row
+		}
 		label, row := s.label, s.name
 		if label == "" {
 			label = s.name

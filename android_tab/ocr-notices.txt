@@ -1,0 +1,34 @@
+Dot optional offline OCR: third-party notices and corresponding source
+
+Tesseract4Android 4.9.0 (Copyright 2019 Adaptech s.r.o., Robert Pösel)
+Apache License 2.0, text in ocr/licenses/Tesseract4Android.txt.
+Source, including the Android JNI wrapper and CMake build recipes:
+https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0
+https://github.com/adaptech-cz/Tesseract4Android/archive/refs/tags/4.9.0.tar.gz
+Unmodified binary AAR: cz.adaptech.tesseract4android:tesseract4android:4.9.0
+https://jitpack.io/cz/adaptech/tesseract4android/tesseract4android/4.9.0/tesseract4android-4.9.0.aar
+
+Tesseract OCR 5.5.1, Apache License 2.0. The exact license text is in
+ocr/licenses/Tesseract.txt.
+https://github.com/tesseract-ocr/tesseract/tree/5.5.1
+https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.1.tar.gz
+
+tessdata_fast 4.1.0, Hindi and English models, Apache License 2.0. The
+exact license text is in ocr/licenses/TessdataFast.txt.
+https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0
+https://github.com/tesseract-ocr/tessdata_fast/archive/refs/tags/4.1.0.tar.gz
+
+Leptonica 1.85.0, see ocr/licenses/Leptonica.txt.
+https://github.com/DanBloomberg/leptonica/tree/1.85.0
+https://github.com/DanBloomberg/leptonica/archive/refs/tags/1.85.0.tar.gz
+
+libpng 1.6.48, see ocr/licenses/Libpng.txt.
+https://github.com/pnggroup/libpng/tree/v1.6.48
+https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.48.tar.gz
+
+IJG libjpeg v9f, see the original README and license terms in
+ocr/licenses/Libjpeg-IJG-README.txt.
+This software is based in part on the work of the Independent JPEG Group.
+https://ijg.org/files/jpegsrc.v9f.tar.gz
+
+Dot does not claim authorship or endorsement by these third-party projects.

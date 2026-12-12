@@ -354,6 +354,13 @@ func (a *App) shapeBar(gtx C, st canvas.SelStyle, actions []layout.FlexChild) D 
 	sc = append(sc, layout.Rigid(func(gtx C) D {
 		return a.barSlider(gtx, &b.barW, "Width", fmt.Sprintf("%.1f pt", logMap(b.barW.Value, 0.2, 12)))
 	}))
+	if touchUI && a.cv.CanCleanInk() {
+		sc = append(sc, layout.Rigid(func(gtx C) D {
+			return layout.Inset{Top: 6, Left: 10}.Layout(gtx, func(gtx C) D {
+				return a.chip(gtx, &a.selCleanInk, "Clean ink", false)
+			})
+		}))
+	}
 	rows = append(rows, layout.Rigid(func(gtx C) D {
 		return layout.Inset{Top: 4, Bottom: 4, Left: 4}.Layout(gtx, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, sc...)

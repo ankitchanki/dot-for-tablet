@@ -25,9 +25,6 @@ import (
 
 const apkAsset = "dot-android-tab.apk"
 
-// NeedsRestart is false: Android installs the update, after the user says so.
-const NeedsRestart = false
-
 func stageDir() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
@@ -103,9 +100,6 @@ func Staged() (string, bool) {
 	return strings.TrimSpace(string(v)), true
 }
 
-// RestartWhenQuit isn't used on Android: Install is.
-func RestartWhenQuit() error { return errors.ErrUnsupported }
-
 // ApplyStaged clears a downloaded APK once it's installed (this run is that
 // version, or newer) or out of date.
 func ApplyStaged() bool {
@@ -114,7 +108,3 @@ func ApplyStaged() bool {
 	}
 	return false
 }
-
-func Relaunch() {}
-
-func skipClean() string { return "" }

@@ -3,14 +3,12 @@
 // Gio's pointer.Event carries no pressure or tilt, so stroke width comes
 // from one of two sources:
 //   - a platform hook (Native) that reads the stylus straight from the OS
-//     event stream (NSEvent on macOS, GetPointerPenInfo on Windows), or
+//     event stream (Android stylus pressure and tilt), or
 //   - a pure-Go velocity model: fast strokes get thinner, like a real nib.
 package input
 
 import (
 	"math"
-	"os"
-	"sync"
 	"time"
 
 	"gioui.org/app"
@@ -25,7 +23,7 @@ type Reading struct {
 	// pointer.Event.Time on that platform.
 	T time.Duration
 	// Merged are earlier pen samples the OS bundled into this event,
-	// oldest first (Windows does when the app is busy).
+	// oldest first.
 	Merged []Sample
 	// Eraser: the pen's eraser end made it (Android).
 	Eraser bool
@@ -51,7 +49,7 @@ type Native interface {
 
 // tolerance is how far apart a reading and a pointer event may be and
 // still be matched. Gio stamps events with the OS event time, so matches
-// are normally exact; the slack covers rounding (1ms on Windows).
+// are normally exact; the slack covers rounding.
 const tolerance = 4 * time.Millisecond
 
 // ring is a fixed-size buffer of recent readings, looked up by timestamp.
@@ -91,7 +89,6 @@ type Provider struct {
 	last  f32.Point
 	lastT time.Duration
 	sim   float32
-	wake  func()
 }
 
 func NewProvider() *Provider { return &Provider{native: newNative()} }
@@ -133,9 +130,7 @@ func (p *Provider) Next(pos f32.Point, t time.Duration) (pressure float32, real 
 }
 
 // Merged returns the pen samples the OS bundled into the pointer event at
-// time t, oldest first. Without them, fast writing on Windows keeps only
-// one sample per frame and curves come out as polygons. (macOS is told not
-// to bundle at all; elsewhere there are none.)
+// time t, oldest first.
 func (p *Provider) Merged(t time.Duration) []Sample {
 	if r, ok := p.native.At(t); ok {
 		return r.Merged
@@ -150,85 +145,3 @@ func (p *Provider) EraserAt(t time.Duration) bool {
 }
 
 func clamp(v, lo, hi float32) float32 { return max(lo, min(hi, v)) }
-
-// Trackpad gestures from native hooks (Gio has no pinch events). They are
-// queued per window view and taken by that window's canvas next frame.
-type gestureQueue struct {
-	zoom   float32 // accumulated pinch factor, 1 = none
-	smart  int     // two-finger double taps
-	wake   func()
-	waking bool // a wake is already scheduled
-}
-
-var gestures struct {
-	sync.Mutex
-	byView map[uintptr]*gestureQueue
-}
-
-func queue(view uintptr) *gestureQueue {
-	if gestures.byView == nil {
-		gestures.byView = map[uintptr]*gestureQueue{}
-	}
-	q := gestures.byView[view]
-	if q == nil {
-		q = &gestureQueue{zoom: 1}
-		gestures.byView[view] = q
-	}
-	return q
-}
-
-// viewer is implemented by native hooks that know their window's view.
-type viewer interface{ View() uintptr }
-
-func (p *Provider) view() uintptr {
-	if v, ok := p.native.(viewer); ok {
-		return v.View()
-	}
-	return 0
-}
-
-// SetWake registers a function that schedules a frame for this window.
-func (p *Provider) SetWake(f func()) {
-	p.wake = f
-}
-
-func pushGesture(view uintptr, magnify float32, smart bool) {
-	if debug {
-		println("dot gesture: view", view, "magnify", magnify, "smart", smart)
-	}
-	gestures.Lock()
-	q := queue(view)
-	if smart {
-		q.smart++
-	} else {
-		q.zoom *= 1 + magnify
-	}
-	wake := q.wake
-	schedule := wake != nil && !q.waking
-	q.waking = q.waking || schedule
-	gestures.Unlock()
-	// Never call wake (window.Invalidate) here: native hooks run on the
-	// main thread inside AppKit's event dispatch, and Invalidate waits for
-	// that same event loop — calling it inline deadlocks the app.
-	if schedule {
-		go wake()
-	}
-}
-
-var debug = os.Getenv("DOT_DEBUG") != ""
-
-// TakeGestures returns and clears this window's pending pinch zoom and
-// smart-zoom taps.
-func (p *Provider) TakeGestures() (zoom float32, smart int) {
-	view := p.view()
-	if view == 0 {
-		return 1, 0
-	}
-	gestures.Lock()
-	defer gestures.Unlock()
-	q := queue(view)
-	q.wake = p.wake
-	zoom, smart = q.zoom, q.smart
-	q.zoom, q.smart, q.waking = 1, 0, false
-	return zoom, smart
-}

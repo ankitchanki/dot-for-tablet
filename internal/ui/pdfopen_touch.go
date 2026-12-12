@@ -7,14 +7,15 @@ import (
 	"strings"
 
 	"dot/internal/document"
+	"dot/internal/marks"
 	"dot/internal/pdf"
-	"dot/internal/stats"
 )
 
 // openPDFTouch is openPDF on a tablet: the same, but its notes are looked
 // for in the background (a .dott holds the whole PDF, so reading it froze
 // the screen for a moment), and nothing pops up to say it opened.
 func (a *App) openPDFTouch(path string) {
+	a.finishPDFSticky(true)
 	if a.doc.Dirty {
 		a.saveNow(a.savePath())
 	}
@@ -52,7 +53,7 @@ func (a *App) openPDFTouch(path string) {
 				return
 			}
 			a.setDocument(document.NewPDFDocument(path, sizes), notes)
-			stats.Count("pdf.open")
+			a.cv.RestorePDFView(marks.PDFView{}) // a new import, even at a reused path
 			a.home = false
 			a.doSave(false, true) // create the notebook in the save folder right away
 		}

@@ -1,11 +1,7 @@
 # Build output
 /build/
-*.exe
-*.syso
 *.test
 *.out
-/dot
-dot-linux-*.tar.gz
 
 # Editors and OS clutter
 .DS_Store

@@ -4,11 +4,13 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -50,7 +52,54 @@ func mustIcon(data []byte) *widget.Icon {
 // glyph draws a sz×sz pictogram in col.
 type glyph func(gtx C, sz int, col color.NRGBA)
 
+// All callers pass static Material IconVG assets, never user images.
+// A tablet draws the same asset many times in a single frame: some
+// menus and sidebar rows build glyphs afresh on every scroll step.
+var tabletIcons sync.Map // *byte (first byte of the static asset) -> glyph
+
 func iconGlyph(data []byte) glyph {
+	if touchUI && len(data) > 0 {
+		id := &data[0]
+		if g, ok := tabletIcons.Load(id); ok {
+			return g.(glyph)
+		}
+		var mu sync.Mutex
+
+		// Home, Settings and the toolbar may draw the same glyph at
+		// different sizes or colours in one frame. Gio caches a single
+		// raster on an Icon. Keep just one alternate, never an unbounded
+		// cache of transient animation colours.
+		type slot struct {
+			icon  *widget.Icon
+			size  int
+			color color.NRGBA
+		}
+		var entries [2]slot
+		entries[0].icon = mustIcon(data)
+		next := 0
+		draw := glyph(func(gtx C, sz int, col color.NRGBA) {
+			mu.Lock()
+			defer mu.Unlock()
+			gtx.Constraints = layout.Exact(image.Pt(sz, sz))
+			for i := range entries {
+				e := &entries[i]
+				if e.icon != nil && sz == e.size && col == e.color {
+					e.icon.Layout(gtx, col)
+					next = 1 - i
+					return
+				}
+			}
+			e := &entries[next]
+			if e.icon == nil {
+				e.icon = mustIcon(data)
+			}
+			e.size, e.color = sz, col
+			e.icon.Layout(gtx, col)
+			next = 1 - next
+		})
+		g, _ := tabletIcons.LoadOrStore(id, draw)
+		return g.(glyph)
+	}
 	ic := mustIcon(data)
 	return func(gtx C, sz int, col color.NRGBA) {
 		gtx.Constraints = layout.Exact(image.Pt(sz, sz))
@@ -202,10 +251,34 @@ var (
 
 // iconBtn is a square, rounded icon button with an optional tooltip.
 func (a *App) iconBtn(gtx C, c *widget.Clickable, g glyph, active bool, tip string) D {
+	return a.iconBtnFeedback(gtx, c, g, active, tip, true)
+}
+
+// PenDock overlays the PDF. Keep feedback instantaneous there rather than
+// scheduling extra frames to ease hover, press and selection.
+func (a *App) iconBtnFeedback(gtx C, c *widget.Clickable, g glyph, active bool, tip string, animated bool) D {
 	sz := gtx.Dp(36)
 	return c.Layout(gtx, func(gtx C) D {
+		if !animated && tip != "" {
+			semantic.Button.Add(gtx.Ops)
+			semantic.DescriptionOp(tip).Add(gtx.Ops)
+			semantic.SelectedOp(active).Add(gtx.Ops)
+		}
 		rect := image.Rectangle{Max: image.Pt(sz, sz)}
-		hover, press, on := a.motion(gtx, c, active)
+		var hover, press, on float32
+		if animated {
+			hover, press, on = a.motion(gtx, c, active)
+		} else {
+			if c.Hovered() {
+				hover = 1
+			}
+			if c.Pressed() {
+				press = 1
+			}
+			if active {
+				on = 1
+			}
+		}
 		defer pressed(gtx, rect.Max, press).Pop()
 		if hover > 0 || on > 0 {
 			bg := blend(faded(cSurface2, hover), cAccent, on)
@@ -246,6 +319,11 @@ func (a *App) tooltip(gtx C, text string, anchor image.Point) {
 func (a *App) chip(gtx C, c *widget.Clickable, label string, active bool) D {
 	return layout.Inset{Right: 6, Bottom: 6}.Layout(gtx, func(gtx C) D {
 		return c.Layout(gtx, func(gtx C) D {
+			// Register on the Clickable's bounds, not the text-label
+			// child, so assistive focus matches the visible hit target.
+			semantic.Button.Add(gtx.Ops)
+			semantic.DescriptionOp(label).Add(gtx.Ops)
+			semantic.SelectedOp(active).Add(gtx.Ops)
 			l := material.Body2(a.th, label)
 			l.TextSize = unit.Sp(13)
 			hover, press, on := a.motion(gtx, c, active)

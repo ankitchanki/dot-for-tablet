@@ -7,10 +7,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 type buildInfo struct {
@@ -24,13 +21,9 @@ type buildInfo struct {
 	pkgPath        string
 	iconPath       string
 	tags           string
-	target         string
 	version        Semver
 	key            string
 	password       string
-	notaryAppleID  string
-	notaryPassword string
-	notaryTeamID   string
 	schemes        []string
 	packageQueries []string
 }
@@ -73,32 +66,17 @@ func newBuildInfo(pkgPath string) (*buildInfo, error) {
 		pkgPath:        pkgPath,
 		iconPath:       appIcon,
 		tags:           *extraTags,
-		target:         *target,
 		version:        ver,
 		key:            *signKey,
 		password:       sp,
-		notaryAppleID:  *notaryID,
-		notaryPassword: *notaryPass,
-		notaryTeamID:   *notaryTeamID,
 		schemes:        getCommaList(*schemes),
 		packageQueries: getCommaList(*pkgQueries),
 	}
 	return bi, nil
 }
 
-// UppercaseName returns a string with its first rune in uppercase.
-func UppercaseName(name string) string {
-	ch, w := utf8.DecodeRuneInString(name)
-	return string(unicode.ToUpper(ch)) + name[w:]
-}
-
 func (s Semver) String() string {
 	return fmt.Sprintf("%d.%d.%d.%d", s.Major, s.Minor, s.Patch, s.VersionCode)
-}
-
-func (s Semver) StringCompact() string {
-	// Used to meet CFBundleShortVersionString format.
-	return fmt.Sprintf("%d.%d.%d", s.Major, s.Minor, s.Patch)
 }
 
 func parseSemver(v string) (Semver, error) {
@@ -114,26 +92,7 @@ func getArchs() []string {
 	if *archNames != "" {
 		return strings.Split(*archNames, ",")
 	}
-	switch *target {
-	case "js":
-		return []string{"wasm"}
-	case "ios", "tvos":
-		// Only 64-bit support.
-		return []string{"arm64", "amd64"}
-	case "android":
-		return []string{"arm", "arm64", "386", "amd64"}
-	case "windows":
-		goarch := os.Getenv("GOARCH")
-		if goarch == "" {
-			goarch = runtime.GOARCH
-		}
-		return []string{goarch}
-	case "macos":
-		return []string{"arm64", "amd64"}
-	default:
-		// TODO: Add flag tests.
-		panic("The target value has already been validated, this will never execute.")
-	}
+	return []string{"arm", "arm64", "386", "amd64"}
 }
 
 func getLdFlags(appID string) string {
@@ -170,19 +129,20 @@ type packageMetadata struct {
 	Dir     string
 }
 
+// Inspect the target package for Android, never the host OS. The tablet
+// entry point deliberately has no desktop build.
 func getPkgMetadata(pkgPath string) (*packageMetadata, error) {
-	pkgImportPath, err := runCmd(exec.Command("go", "list", "-tags", *extraTags, "-f", "{{.ImportPath}}", pkgPath))
+	cmd := exec.Command("go", "list", "-tags", *extraTags, "-f", "{{.ImportPath}}\n{{.Dir}}", pkgPath)
+	cmd.Env = append(os.Environ(), "GOOS=android", "GOARCH="+getArchs()[0], "CGO_ENABLED=1")
+	result, err := runCmd(cmd)
 	if err != nil {
 		return nil, err
 	}
-	pkgDir, err := runCmd(exec.Command("go", "list", "-tags", *extraTags, "-f", "{{.Dir}}", pkgPath))
-	if err != nil {
-		return nil, err
+	imp, dir, ok := strings.Cut(result, "\n")
+	if !ok || dir == "" || strings.Contains(dir, "\n") {
+		return nil, fmt.Errorf("expected one Android package, got %q", pkgPath)
 	}
-	return &packageMetadata{
-		PkgPath: pkgImportPath,
-		Dir:     pkgDir,
-	}, nil
+	return &packageMetadata{PkgPath: strings.TrimSuffix(imp, "\r"), Dir: dir}, nil
 }
 
 func getAppID(pkgMetadata *packageMetadata) string {

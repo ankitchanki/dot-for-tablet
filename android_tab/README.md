@@ -1,120 +1,67 @@
-# Dot for Tablet
+# Dot for Tablet · Android build
 
-The same dot! as on the desktop (Home, notebooks, the canvas, PDFs, templates,
-analytics, badges, sign-in and the leaderboard) built as an Android app.
-There's no second copy of the app: this folder holds only what's specific to
-Android, and the rest comes from the shared code in `internal/`.
+This fork builds one app for Android tablets. The default APK is ARM64;
+add x86-64 only for an Android emulator. Go host tests and vendored Gio
+sources are build dependencies, not additional app targets.
 
-## Build
+## Build from the repository root
 
-```sh
-./android_tab/build.sh                     # → android_tab/build/dot-android-tab.apk (arm64)
-ARCH=arm64,amd64 ./android_tab/build.sh    # also for the x86-64 emulator
-```
-
-Needs Go, Java 17+ and the Android SDK (`build.sh` builds its own gogio):
+Use Go 1.26.3, JDK 17 or later, and an Android SDK with the following components:
 
 ```sh
 sdkmanager "platform-tools" "platforms;android-34" "build-tools;35.0.0" "ndk;27.2.12479018"
+# Set ANDROID_HOME to your SDK directory first.
+export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+VERSION=0.0.1 ./android_tab/build.sh
+# Optional: include the x86-64 emulator ABI.
+ARCH=arm64,amd64 VERSION=0.0.1 ./android_tab/build.sh
 ```
 
-Use build-tools 35 or newer: the `d8` in build-tools 34 crashes on classes
-compiled by Java 21. The version comes from the latest git tag (or
-`VERSION=0.15.2`).
+Output: `android_tab/build/dot-android-tab.apk`. Use a numeric
+`major.minor.patch` version. The build also packages the Android launcher,
+the file-opening and back-gesture bridges, and the app-private storage setup.
+The `tabletpreview` tag is for host tests, not a desktop app.
 
-The build also compiles `java/app/dot/Installer.java` into `installer.jar`
-(gogio adds jars in the main package's folder to the app) and builds
-`gogio/`: gogio v0.10.3 with the install-packages permission for in-app
-updates and an optional `-adaptive-res` flag.
+## Signing and testing
 
-Only the tablet build passes `-adaptive-res android_tab/launcher`. The launcher
-masks the striped dot over a purple gradient. On Android 13+ launchers that
-support themed icons, enabling that option uses a separate monochrome mark
-tinted by the system. The original `appicon.png` supplies legacy PNGs.
+Without a configured keystore the script uses a disposable test key.
+Use a spare emulator for local builds. Do not uninstall a working app
+to resolve a signature mismatch: **uninstalling can delete notebooks**.
+Back up notes before testing a preview. Local builds and separately
+signed previews are not interchangeable.
 
-## Signing: the release key
-
-Android installs an update only if it's signed with the same key as the
-app already installed. So every APK that's released is signed with dot!'s
-release key:
-
-- On the Mac that made it: `~/.dot-android/dot-release.jks`, its password
-  in `~/.dot-android/keystore-password`. `build.sh` uses it from there.
-- For the GitHub workflow: the secrets `DOT_ANDROID_KEYSTORE` (the keystore,
-  base64) and `DOT_ANDROID_KEYSTORE_PASS`.
-
-**Keep a backup of both files somewhere safe (a password manager).** If the
-key is lost, no later version can update installed copies: people would
-have to uninstall dot!, which deletes its notebooks. Without the key,
-`build.sh` signs with a throwaway key: fine for trying a build, never for a
-release (the workflow refuses to, and checks the key's fingerprint,
-`cba6a559…145579`).
-
-Install on a tablet with USB debugging on:
+For a distributable update, keep the installed package ID and its signing
+certificate, and increase the version code. Set `DOT_ANDROID_REQUIRE_KEY=1`,
+`DOT_ANDROID_KEYSTORE` (path) and `DOT_ANDROID_KEYSTORE_PASS` securely.
+Do not commit keys or passwords. The verification workflow never publishes.
 
 ```sh
 adb install -r android_tab/build/dot-android-tab.apk
 ```
 
-Dot for Tablet opens without a Google sign-in prompt. Sign-in remains optional in Settings.
+## Tablet controls
 
-## Optional PenDock
+- A stylus writes with supported pressure and tilt, even on first contact.
+  Fingers never draw or erase: one finger pans and two pinch to zoom. A two-finger tap undoes;
+  three-finger tap redoes.
+- Long-press a notebook on Home for actions. Open PDF or text files
+  from Android Files. [Note import limits](../docs/tablet-note-import.md)
+- Under **Settings → Writing → PenDock**, tap **Preview** for a replayable
+  guide. PenDock starts off. Its controls run inside the notebook, with no
+  separate app or accessibility service.
+- Local diagnostics are opt-in and compiled only when building with
+  `DOT_TABLET_DIAGNOSTICS=1`. [How to record a short test](../docs/tablet-preview-diagnostics.md)
 
-In **Settings → Writing → PenDock**, turn on the dock or tap **Preview** to see
-the controls without enabling them. The dock uses dot!'s own Pen, Highlighter,
-Eraser, Undo and Redo. A second tap on the active tool opens its style controls.
-Tap minus to collapse it and the three dots to bring it back. The guide can be
-replayed without changing your notebook. With UI animations off, use **Next**
-to step through it.
+### Pen to Text
 
-PenDock is off by default and only included in Android tablet builds. It does
-not install a second app, run an accessibility service or send taps to other
-apps.
+Tap the Text tool, then tap it again (or open its style options) and select **Pen to Text**. On Android 14+ with a compatible stylus and keyboard that enables Android's stylus handwriting, write directly inside the native editor. Check the recognised text, then choose **Insert** to add one editable text item to the current page. A single undo removes it. **Cancel** does not insert anything. Typing or pasting is available as a fallback, including on Android 9–13. Dot does not recognise or change existing ink and does not send handwriting to a network service; recognition capabilities, supported languages and processing are controlled by the selected system keyboard.
 
-## What's different on Android
+### Experimental live stylus prediction
 
-| | |
-|---|---|
-| **Pen** | A stylus writes, with its real pressure and tilt (Android sends them with each pen event). Its eraser end erases, whatever the tool. |
-| **Fingers** | A finger writes until a pen has been used; from then on a finger moves the page (and flicks glide on). Two fingers pinch to zoom around the point between them; a second finger cancels the stroke the first one began. |
-| **Taps** | Two-finger tap: undo. Three-finger tap: redo. |
-| **Palm** | While the pen is on the screen, and briefly after, touches are ignored, so a resting hand doesn't pan or write. |
-| **Long press** | On a notebook on Home: its menu (rename, pin, tags, duplicate, delete), what right-click does on a desktop. |
-| **Storage** | Settings, stats and notebooks are kept in the app's private storage (Android gives an app no home folder). Open a PDF or picture with the system's file picker. |
-| **Links** | Open in the browser. "Show in folder" does nothing: Android has no file manager to point at. |
-| **Updates** | Update downloads the new APK (its size shown first, the button filling as it downloads), checks it against GitHub's checksum and opens Android's install screen: "Do you want to update this app?". The first time, Android asks to allow "Install unknown apps" for dot!. If the screen is closed, the button says **Install update** to open it again. Notebooks and settings are kept; What's new shows once after the update. |
-| **Windows** | One window, full screen. It turns with the tablet (landscape or portrait, following Android's auto-rotate / rotation lock); in portrait Home's sidebar folds to icons. |
-| **Size** | Everything but the page is bigger: the interface size starts at 125% (Settings offers 110, 125 and 140%). |
-| **No desktop extras** | No menu bar (the ☰ menu has the file actions and **Search everything…**, which reaches every action), no keyboard-shortcut hints, no folder paths or "Show in folder", no settings that need a keyboard, mouse pointer or folders. The buttons in a notebook's corners always show (there's no hover to bring them up). |
+For device testing only, set `DOT_TABLET_PREDICTION=1` when building. The default build does not enable it. On Android 14+ and a device/source that reports platform motion prediction support, ordinary single-stylus contact can add a small, short-lived visual tail to solid opaque pen ink. It never changes recorded points, pressure, palm rejection, saved notes or export. Hardware without prediction continues with real samples. This is not Jetpack front-buffered rendering, and its visual benefit has not been measured on a physical device.
 
-## Seeing the tablet interface on a computer
+### Backup and verification
 
-```sh
-go run -tags tabletpreview ./android_tab      # the tablet's interface, in a window
-UI_SNAP=/tmp/shots go test -tags tabletpreview ./internal/ui -run TabletSnapshot
-```
+In **Settings → Your data**, choose **Back up notebooks** to save a local ZIP of the notebook folder and PDF side notes. Dot finishes open drafts and waits for in-progress notebook saves; a failed save stops backup before the file picker. The ZIP is built and checked locally before it is copied to the chosen destination. Previously created, marked Dot backups are skipped instead of being nested, while other ZIP assets are still included. PDF side notes are stored in the archive under `.dot-backup/page-notes/`. An edited notebook outside the library must be saved to the library before starting a backup.
 
-The second writes pictures of Home, Settings, a notebook and the ☰ menu in
-landscape (1280 × 800 dp) and portrait (800 × 1280 dp). Some of the desktop
-tests fail with `-tags tabletpreview`; they check desktop things (hover, the
-keyboard sheet, the folder row) that the tablet leaves out.
-
-## Where the Android code is
-
-Everything outside this folder is chosen by build tags, so the macOS,
-Windows and Linux builds don't include it. Every release gets
-`dot-android-tab.apk`, built and signed by `.github/workflows/release.yml`.
-
-- `third_party/gioui.org/app/GioView.java`, `os_android.go`,
-  `stylus_android.go`: the stylus is reported as a pen, not a finger, with
-  its pressure and tilt.
-- `internal/input/native_android.go`: reads those for the ink.
-- `internal/canvas/touch*.go`: finger and pen gestures (`touchUI` is true
-  only on Android).
-- `internal/ui/touch_tablet.go` (`touchUI`, the size, `android || tabletpreview`)
-  and `touch_other.go`: the tablet interface; `home_menu.go`: long press for
-  a notebook's menu.
-- `internal/ui/external_android.go`: opens links with an Android intent.
-- `internal/update/install_android.go`: downloads the APK and calls
-  `app.dot.Installer` (in `java/`) to install it; imports
-  `gioui.org/app/permission/installpackages` for the permission.
+**Verify backup** separately reads and checks ZIP paths and entry checksums, without restoring, extracting, or modifying anything. The check is bounded to 4 GiB of archive input, 8 GiB of uncompressed payload, and 10,000 entries. The backup includes the local folder, not external documents referenced by Xournal++ files or a cloud sync service.

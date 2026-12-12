@@ -160,6 +160,7 @@ type Item interface{}
 type Layer struct {
 	Name   string
 	Hidden bool
+	Active bool // page’s preferred writing layer; older files fall back to the top visible layer
 	Items  []Item
 }
 
@@ -208,7 +209,7 @@ type Page struct {
 
 func (p *Page) Touch() { p.Version++ }
 
-// TopLayer returns the layer new ink goes onto, creating one if needed.
+// TopLayer returns the physical top layer, creating one if needed. Writers use WritingLayer.
 func (p *Page) TopLayer() *Layer {
 	if len(p.Layers) == 0 {
 		p.Layers = append(p.Layers, &Layer{})
@@ -220,7 +221,7 @@ func (p *Page) Clone() *Page {
 	c := &Page{Width: p.Width, Height: p.Height, Background: p.Background, Infinite: p.Infinite} // a new ID, if linked to
 	c.Background.Raw = append([]xml.Attr(nil), p.Background.Raw...)
 	for _, l := range p.Layers {
-		nl := &Layer{Name: l.Name, Hidden: l.Hidden}
+		nl := &Layer{Name: l.Name, Hidden: l.Hidden, Active: l.Active}
 		for _, it := range l.Items {
 			if s, ok := it.(*Stroke); ok {
 				nl.Items = append(nl.Items, s.Clone())
@@ -234,8 +235,10 @@ func (p *Page) Clone() *Page {
 }
 
 type Document struct {
-	Pages []*Page
-	Dirty bool
+	Chapters    []Chapter
+	RecallCards []RecallCard
+	Pages       []*Page
+	Dirty       bool
 	// Edits counts changes; a background save remembers the count it
 	// captured so later edits are not marked saved.
 	Edits uint64
@@ -246,7 +249,7 @@ type Document struct {
 // in place (edits replace them), so only the page and layer lists are
 // copied.
 func (d *Document) Snapshot() *Document {
-	c := &Document{Pages: make([]*Page, len(d.Pages)), Edits: d.Edits}
+	c := &Document{Chapters: append([]Chapter(nil), d.Chapters...), Pages: make([]*Page, len(d.Pages)), Edits: d.Edits, RecallCards: append([]RecallCard(nil), d.RecallCards...)}
 	for i, p := range d.Pages {
 		cp := *p
 		cp.Layers = make([]*Layer, len(p.Layers))

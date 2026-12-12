@@ -14,8 +14,9 @@ import (
 // (Android); a desktop's touch screen keeps the behaviour it has always had.
 // On Android a pen arrives as a Mouse pointer and a finger as a Touch.
 //
-//   - A finger writes with the tool until a pen has been used; from then
-//     on a finger moves the page (as in note apps on tablets).
+//   - In the tablet app fingers navigate from the first touch; they never
+//     ink, erase or place annotations. Android reports an active stylus
+//     separately, so its first contact can write even without hover.
 //   - Palm rejection: while the pen is down, and briefly after, touches are
 //     ignored, so a hand resting on the screen neither writes nor pans.
 //   - Two fingers pinch to zoom around their middle and move the page; a
@@ -36,9 +37,11 @@ type touchState struct {
 	touches map[pointer.ID]f32.Point
 	order   []pointer.ID // fingers in the order they came down
 
-	pinching bool
-	dist     float32
-	mid      f32.Point
+	pinching     bool
+	pinchMoved   bool
+	pinchPending bool
+	dist         float32
+	mid          f32.Point
 
 	// A tap with several fingers: when the first came down, how many came
 	// down in all, and how far they moved.
@@ -65,13 +68,22 @@ func (c *Canvas) touchState() *touchState {
 	return c.fingers
 }
 
-// fingerWrites: a single finger uses the tool (no pen used yet).
-func (c *Canvas) fingerWrites() bool { return touchUI && !c.touchState().penSeen }
+// The Android tablet app always treats a finger as navigation. Keep the
+// original touch behavior only for non-tablet targets of the shared canvas.
+func (c *Canvas) fingerWrites() bool {
+	return touchUI && !tabletScroll && !c.touchState().penSeen
+}
 
 // touch takes a pointer event first, and reports whether it was used up
 // here (then the canvas mustn't also act on it).
 func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 	t := c.touchState()
+	// Gio resets an entire stream with one Cancel (no source or ID).
+	if tabletScroll && e.Kind == pointer.Cancel {
+		t.clearTouches()
+	} else if tabletScroll && t.pinchPending && (e.Source != pointer.Touch || e.Kind == pointer.Press || e.Kind == pointer.Release) {
+		c.flushPinch(gtx) // finish the previous finger pair before it changes
+	}
 	if e.Source != pointer.Touch {
 		c.pen(e, t)
 		return false
@@ -90,6 +102,7 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		}
 		t.touches[e.PointerID] = e.Position
 		if len(t.order) == 1 {
+			t.pinchMoved = false
 			t.tapStart, t.tapMost, t.tapMoved = e.Time, 1, 0
 			t.panAt, t.panT, t.panVel = e.Position, e.Time, f32.Point{}
 		}
@@ -120,6 +133,10 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 			}
 			return false
 		}
+		if tabletScroll {
+			t.pinchPending = true
+			return true
+		}
 		dist, mid := t.measure()
 		if t.dist > 0 && dist > 0 {
 			c.zoomAt(mid, dist/t.dist)
@@ -130,7 +147,7 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		return true
 	case pointer.Release, pointer.Cancel:
 		t.forget(e.PointerID)
-		if len(t.order) == 0 && e.Kind == pointer.Release && t.tapMost >= 2 &&
+		if len(t.order) == 0 && e.Kind == pointer.Release && t.tapMost >= 2 && !t.pinchMoved &&
 			e.Time-t.tapStart < tapMax && t.tapMoved < tapSlop*float32(t.tapMost) {
 			t.pinching = false
 			c.gesture = gNone
@@ -143,9 +160,19 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		}
 		if !t.pinching {
 			if e.Kind == pointer.Release && c.gesture == gPan && len(t.order) == 0 &&
-				e.Time-t.panT < 80*time.Millisecond && hypot(t.panVel) > flickMin {
+				e.Time-t.panT < 80*time.Millisecond && t.flickFastEnough() {
 				// A flick: let go while moving, and the page glides on.
-				c.panTarget, c.scrolling = c.pan.Y-t.panVel.Y*flickTime, true
+				c.scrollTo(c.pan.Y - t.panVel.Y*flickTime)
+				if tabletScroll {
+					// The ordinary 70ms ease would launch a 300ms target at
+					// over 4x the measured speed. Decelerate from release speed
+					// instead, covering the same distance in 2*distance/speed.
+					// Very close to an edge the ordinary ease is already slower.
+					c.panTarget = c.clampPanY(c.panTarget, marginDp*gtx.Metric.PxPerDp, float32(c.view.Y))
+					if seconds := (c.pan.Y - c.panTarget) / t.panVel.Y; seconds > scrollDecay {
+						c.flickLeft = time.Duration(2 * float64(seconds) * float64(time.Second))
+					}
+				}
 				// This frame's animation pass precedes event handling.
 				gtx.Execute(op.InvalidateCmd{})
 			}
@@ -154,8 +181,12 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		if len(t.order) < 2 {
 			t.pinching = false
 			c.gesture = gNone
-			if len(t.order) == 1 && !c.fingerWrites() { // the finger left down moves the page on
+			if len(t.order) == 1 && (!c.fingerWrites() || tabletScroll && c.Tool == Hand) {
 				c.gesture, c.panLast = gPan, t.touches[t.order[0]]
+				if tabletScroll {
+					// The remaining finger must not inherit pre-pinch speed.
+					t.panAt, t.panT, t.panVel = c.panLast, e.Time, f32.Point{}
+				}
 			}
 		} else {
 			t.dist, t.mid = t.measure()
@@ -163,6 +194,42 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		return true
 	}
 	return false
+}
+
+// Android reports the two fingers separately. Apply their final positions
+// together, once per frame, so a pure pan at a zoom limit isn't clipped as
+// a zoom in followed by a zoom out.
+func (c *Canvas) flushPinch(gtx layout.Context) {
+	t := c.fingers
+	if t == nil || !t.pinchPending {
+		return
+	}
+	t.pinchPending = false
+	dist, mid := t.measure()
+	// Don't zoom on a wobbly two-finger tap. Once a pinch starts
+	// it can never also be the two-finger undo shortcut.
+	slop := 2 * gtx.Metric.PxPerDp
+	if !t.pinchMoved && float32(math.Abs(float64(dist-t.dist))) < slop && hypot(mid.Sub(t.mid)) < slop {
+		return
+	}
+	t.pinchMoved = true
+	// Scale around the old midpoint; translate that anchor to
+	// the new midpoint once. Bound the ratio at a finger crossing.
+	minSpan := tapSlop * gtx.Metric.PxPerDp
+	if dist != t.dist {
+		c.zoomAt(t.mid, max(dist, minSpan)/max(t.dist, minSpan))
+	}
+	c.pan = c.pan.Sub(mid.Sub(t.mid))
+	t.dist, t.mid = dist, mid
+	c.updateTransform(gtx)
+}
+
+func (t *touchState) flickFastEnough() bool {
+	if tabletScroll {
+		// Only the vertical axis has inertia.
+		return math.Abs(float64(t.panVel.Y)) > flickMin
+	}
+	return hypot(t.panVel) > flickMin
 }
 
 // pen notes what the pen is doing, for palm rejection, and swaps in the
@@ -186,6 +253,12 @@ func (c *Canvas) pen(e pointer.Event, t *touchState) {
 			c.Tool = t.tool
 		}
 	}
+}
+
+func (t *touchState) clearTouches() {
+	clear(t.touches)
+	t.order = t.order[:0]
+	t.pinching, t.pinchMoved, t.pinchPending, t.tapMost = false, false, false, 0
 }
 
 func (t *touchState) forget(id pointer.ID) {

@@ -30,6 +30,20 @@ var homeTour = []tourStep{
 	{title: "You're set", body: "Pick a template or New notebook to begin. Your first notebook comes with a short tour of the writing tools."},
 }
 
+func homeTourSteps() []tourStep {
+	if !touchUI {
+		return homeTour
+	}
+	return []tourStep{
+		{title: "Your study library", body: "Pick up where you left off with Continue reading. Find all your local files and folders below."},
+		{title: "Start a notebook", body: "Tap + to start a fresh page. Choose your preferred notebook format in Settings.", target: func(a *App) image.Rectangle { return a.homeRect("new") }},
+		{title: "Open or import", body: "Choose a PDF to annotate, or open a notebook, Markdown or HTML notes.", target: func(a *App) image.Rectangle { return a.homeRect("open") }},
+		{title: "Templates", body: "Find page layouts for notes, planners and more.", target: func(a *App) image.Rectangle { return a.homeRect("templates") }},
+		{title: "Find your notebooks", body: "Search by name or #tag. Touch and hold a card for notebook actions.", target: func(a *App) image.Rectangle { return a.homeRect("search") }},
+		{title: "Make it yours", body: "Settings is beside your local profile and the theme switch. No account is required.", target: func(a *App) image.Rectangle { return a.homeRect("settings-shortcut") }},
+	}
+}
+
 // tourText fills in the current keys: {find}, {home}.
 func tourText(s string) string {
 	return strings.NewReplacer("{find}", keyLabel(actFind), "{home}", keyLabel(actHome)).Replace(s)
@@ -45,7 +59,7 @@ func (a *App) startHomeTour() {
 		a.cfg.HomeTourDone, a.cfg.TourDone = s.HomeTourDone, s.TourDone
 		return
 	}
-	a.tourUI = tourState{on: true, home: true, steps: homeTour}
+	a.tourUI = tourState{on: true, home: true, steps: homeTourSteps()}
 	a.showMenu, a.showHelp = false, false
 }
 

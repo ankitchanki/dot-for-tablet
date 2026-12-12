@@ -52,6 +52,7 @@ func TestTabletToolbarSettings(t *testing.T) {
 func TestTabletToolbarGeometry(t *testing.T) {
 	a := newKeyApp(t, document.New()).App
 	a.cfg.KeepButtons, a.cfg.PenDock = true, true
+	a.penDock.fullTools = true // the explicitly revealed toolbar must keep its configured geometry
 	for _, sz := range []image.Point{{1280, 800}, {800, 1280}, {480, 620}, {350, 300}} {
 		frame, _ := penDockTestFrames(sz, func(gtx C) { drainBlocker(gtx); a.canvasArea(gtx) })
 		for _, edge := range toolbarEdges {

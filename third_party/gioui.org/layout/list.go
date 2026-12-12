@@ -143,10 +143,17 @@ func (l *List) scrollToEnd() bool {
 	return l.ScrollToEnd && !l.Position.BeforeEnd
 }
 
+// SetDirectDrag opts a non-nested list into immediate touch-drag feedback.
+func (l *List) SetDirectDrag(enabled bool) { l.scroll.DirectDrag = enabled }
+
 // Dragging reports whether the List is being dragged.
 func (l *List) Dragging() bool {
 	return l.scroll.State() == gesture.StateDragging
 }
+
+// Flinging reports kinetic motion after the finger is released. Like
+// Dragging, it only inspects the gesture state; it never consumes input.
+func (l *List) Flinging() bool { return l.scroll.State() == gesture.StateFlinging }
 
 func (l *List) update(gtx Context) {
 	min, max := int(-inf), int(inf)

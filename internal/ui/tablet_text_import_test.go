@@ -82,7 +82,6 @@ func TestTabletImportRejectsInvalid(t *testing.T) {
 func TestTabletImportPickerResult(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("DOT_SERVER_URL", "http://127.0.0.1:9")
 	dir := t.TempDir()
 	a := newApp(new(app.Window), material.NewTheme(), nil, inp.NewProvider(), Options{})
 	a.w, a.isPane, a.home = nil, true, true
@@ -91,11 +90,8 @@ func TestTabletImportPickerResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	long := strings.Repeat("é界न", 2100)
-	for i, name := range []string{"../Notes.MD", "Notes.Markdown", "Notes.htm", "Notes.HTML"} {
-		src := "<h2>Heading</h2><p>" + long + "</p>"
-		if i < 2 {
-			src = "## Heading\n\n" + long
-		}
+	for i, name := range []string{"../Notes.MD", "Notes.Markdown"} {
+		src := "## Heading\n\n" + long
 		r := strings.NewReader(src)
 		a.async(func() func() { return a.importTextNote(r, name, dir, ".dott") })
 		select {
@@ -110,7 +106,10 @@ func TestTabletImportPickerResult(t *testing.T) {
 		if a.home || filepath.Dir(a.path) != dir || len(a.doc.Pages) < 2 || a.doc.Dirty {
 			t.Fatalf("didn't open: %q, %q", a.path, a.toast)
 		}
-		if a.path != filepath.Join(dir, []string{"Notes 2.dott", "Notes 3.dott", "Notes 4.dott", "Notes 5.dott"}[i]) {
+		if a.toast != "" {
+			t.Fatalf("successful import showed a toast: %q", a.toast)
+		}
+		if a.path != filepath.Join(dir, []string{"Notes 2.dott", "Notes 3.dott"}[i]) {
 			t.Fatal("unexpected name", a.path)
 		}
 		d, err := document.OpenFile(a.path)

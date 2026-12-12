@@ -1,9 +1,6 @@
-//go:build !windows
-
 package pdf
 
 import "io"
 
-// engineOut is nil: go-pdfium's default (the console), as dot! has always
-// used. See engine_out_windows.go.
+// Use go-pdfium's default console output.
 func engineOut() io.Writer { return nil }

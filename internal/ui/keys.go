@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"runtime"
 	"strings"
 	"sync"
 
@@ -63,14 +62,11 @@ const (
 	actNoteTags    action = "noteTags"
 	actNoteRename  action = "noteRename"
 	actNoteCopy    action = "noteDuplicate"
-	actNoteReveal  action = "noteReveal"
 	actNoteTrash   action = "noteTrash"
 	actSort        action = "sort"
 	actFolderUp    action = "folderUp"
 	actGoNotebooks action = "goNotebooks"
 	actGoTemplates action = "goTemplates"
-	actGoAnalytics action = "goAnalytics"
-	actGoBoard     action = "goLeaderboard"
 
 	// In a notebook.
 	actStyle      action = "stylePanel"
@@ -167,14 +163,11 @@ var actionDefs = []actionDef{
 	{actNoteTags, "Home", "Tags…", kb(0, "T")},
 	{actNoteRename, "Home", "Rename", kb(0, "R")},
 	{actNoteCopy, "Home", "Duplicate", kb(0, "D")},
-	{actNoteReveal, "Home", "Show the file in its folder", kb(0, "I")},
 	{actNoteTrash, "Home", "Move to Trash…", kb(kSC, key.NameDeleteBackward)},
 	{actSort, "Home", "Sort: recent · A–Z", kb(0, "S")},
 	{actFolderUp, "Home", "Up a folder", kb(key.ModAlt, key.NameUpArrow)},
 	{actGoNotebooks, "Home", "Notebooks page", kb(kSC, "1")},
 	{actGoTemplates, "Home", "Templates page", kb(kSC, "2")},
-	{actGoAnalytics, "Home", "Analytics page", kb(kSC, "3")},
-	{actGoBoard, "Home", "Leaderboard page", kb(kSC, "4")},
 
 	{actUndo, "Edit", "Undo", kb(kSC, "Z")},
 	{actRedo, "Edit", "Redo", kb(kSC|kShift, "Z")},
@@ -278,9 +271,7 @@ func reserved(b binding) string {
 			key.NameEnter: "Confirm", key.NameTab: "Moving between fields"}[n]
 	case n == key.NameTab || n == key.NameSpace && m == kSC:
 		return "the system"
-	case runtime.GOOS == "darwin" && m == key.ModCommand && (n == "Q" || n == "W" || n == "M" || n == "`"):
-		return map[key.Name]string{"Q": "Quit", "W": "Close window", "M": "Minimise", "`": "Switch windows"}[n]
-	case runtime.GOOS != "darwin" && m == key.ModAlt && n == key.NameF4:
+	case m == key.ModAlt && n == key.NameF4:
 		return "Close window"
 	}
 	return ""
@@ -291,8 +282,7 @@ func isModifierKey(n key.Name) bool {
 	return n == key.NameShift || n == key.NameCtrl || n == key.NameAlt || n == key.NameSuper || n == key.NameCommand || n == ""
 }
 
-// String is how a binding is stored: "Shortcut Shift G". Shortcut is ⌘ on
-// macOS and Ctrl elsewhere, so settings carry over between the two.
+// String keeps the saved shortcut format compatible with previous versions.
 func (b binding) String() string {
 	if b.Name == "" {
 		return ""
@@ -331,8 +321,7 @@ func parseBinding(s string) (binding, bool) {
 	return b, !isModifierKey(b.Name)
 }
 
-// label shows a binding the platform's way: ⇧⌘G on a Mac, Ctrl+Shift+G
-// elsewhere.
+// label shows an Android keyboard shortcut.
 func (b binding) label() string {
 	if b.Name == "" {
 		return "—"
@@ -345,18 +334,6 @@ func (b binding) label() string {
 	}
 	if b.Name == "/" && b.Mods == key.ModShift {
 		return "?"
-	}
-	if runtime.GOOS == "darwin" {
-		var s string
-		for _, x := range []struct {
-			m key.Modifiers
-			s string
-		}{{key.ModCtrl, "⌃"}, {key.ModAlt, "⌥"}, {key.ModShift, "⇧"}, {key.ModCommand, "⌘"}, {key.ModSuper, "◆"}} {
-			if b.Mods.Contain(x.m) {
-				s += x.s
-			}
-		}
-		return s + name
 	}
 	var p []string
 	for _, x := range []struct {
@@ -576,10 +553,5 @@ func keyFilters(typing bool) []key.Filter {
 	return out
 }
 
-// modName is the shortcut modifier's name for prose: "⌘" or "Ctrl".
-func modName() string {
-	if runtime.GOOS == "darwin" {
-		return "⌘"
-	}
-	return "Ctrl"
-}
+// modName is the Android shortcut modifier.
+func modName() string { return "Ctrl" }

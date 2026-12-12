@@ -21,7 +21,6 @@ import (
 	"dot/internal/canvas"
 	"dot/internal/document"
 	"dot/internal/settings"
-	"dot/internal/stats"
 )
 
 // Each control on the Settings page changes its setting, and it's kept.
@@ -76,7 +75,7 @@ func TestSettingsPage(t *testing.T) {
 	a.cfg.NoPenArt, a.cfg.NoFileLabels, a.cfg.NoTrashAsk, a.cfg.KeepButtons, a.cv.Sketch = true, true, true, true, true
 	frame()
 	got = settings.Load()
-	if got.Accent != "blue" || cAccent != accents[1].c || got.UIScale != 115 || uiScale != 115 || got.CardSize != -1 || !got.OpenLast || got.EraserMode != 1 ||
+	if got.Accent != "blue" || cAccent != accents[1].c || got.UIScale != uiSizes[2] || uiScale != uiSizes[2] || got.CardSize != -1 || !got.OpenLast || got.EraserMode != 1 ||
 		!got.NoPenArt || !got.NoFileLabels || !got.NoTrashAsk || !got.KeepButtons || !got.Sketch {
 		t.Fatalf("not kept: %+v", got)
 	}
@@ -101,7 +100,7 @@ func TestSettingsPage(t *testing.T) {
 	if lightTheme || got.NewFormat == "xopp" || got.SortByName || got.AutosaveSecs != 0 || !got.SnapShapes {
 		t.Errorf("not reset: %+v", got)
 	}
-	if got.Accent != "" || cAccent != darkPalette.accent || uiScale != 100 || got.UIScale != 0 || got.CardSize != 0 || got.KeepButtons || got.NoTrashAsk {
+	if got.Accent != "" || cAccent != darkPalette.accent || uiScale != defaultUIScale || got.UIScale != 0 || got.CardSize != 0 || got.KeepButtons || got.NoTrashAsk {
 		t.Errorf("not reset: %+v", got)
 	}
 	if got.SaveDir != dir || !got.TourDone {
@@ -158,7 +157,7 @@ func TestPagesReplaceEachOther(t *testing.T) {
 	for _, p := range []struct {
 		open func()
 		name string
-	}{{a.openStats, "analytics"}, {a.openBoard, "leaderboard"}, {a.openSettings, "settings"}, {a.openStats, "analytics"}, {a.openSettings, "settings"}} {
+	}{{func() { a.homeUI.gallery = true }, "templates"}, {a.openSettings, "settings"}, {a.leavePages, "notebooks"}, {a.openSettings, "settings"}} {
 		p.open()
 		if a.homePage() != p.name {
 			t.Errorf("on %s, want %s", a.homePage(), p.name)
@@ -207,20 +206,6 @@ func TestNotices(t *testing.T) {
 			t.Errorf("%v in: %v, want %v", el, got, want)
 		}
 	}
-	// A badge comes, stays a while and goes; not at all if turned off.
-	k := newKeyApp(t, document.New())
-	a := k.App
-	a.home = true
-	now := time.Now()
-	a.pops, a.popAt = []stats.Badge{stats.Badges[0]}, now
-	for range 60 {
-		now = now.Add(100 * time.Millisecond)
-		var ops op.Ops
-		a.notices(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Now: now, Constraints: layout.Exact(image.Pt(900, 600))})
-	}
-	if len(a.pops) != 0 {
-		t.Error("the badge never left")
-	}
 }
 
 // A page nobody is touching asks for no frames.
@@ -228,7 +213,7 @@ func TestPagesRest(t *testing.T) {
 	k := newKeyApp(t, document.New())
 	a := k.App
 	a.home = true
-	for _, open := range []func(){a.leavePages, func() { a.homeUI.gallery = true }, a.openBoard, a.openSettings} {
+	for _, open := range []func(){a.leavePages, func() { a.homeUI.gallery = true }, a.openSettings} {
 		a.leavePages()
 		open()
 		var r input.Router

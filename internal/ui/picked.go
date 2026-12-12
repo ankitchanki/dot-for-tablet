@@ -25,10 +25,44 @@ func pickedPath(f any) string {
 		return ""
 	}
 	p := n.Name()
-	if touchUI && !filepath.IsAbs(p) { // Android: only the name
-		return ""
+	if touchUI {
+		// A provider's DISPLAY_NAME is not a usable local path, even if
+		// it happens to look like one. Read its granted stream instead.
+		if _, provider := f.(interface{ URI() string }); provider || !filepath.IsAbs(p) {
+			return ""
+		}
 	}
 	return p
+}
+
+// Gio's Android picker (v0.10.3) replaces a JNI global reference when
+// the read length changes and frees only its final buffer on Close. Keep
+// every request the same size, including after a short provider read.
+func readPickedFile(r io.Reader) ([]byte, error) {
+	if !touchUI {
+		return io.ReadAll(r)
+	}
+	var out bytes.Buffer
+	buf := make([]byte, 64<<10)
+	empty := 0
+	for {
+		n, err := r.Read(buf)
+		out.Write(buf[:n])
+		if err == io.EOF {
+			return out.Bytes(), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			empty = 0
+		} else {
+			empty++
+			if empty >= 100 {
+				return nil, io.ErrNoProgress
+			}
+		}
+	}
 }
 
 // pickedName is the picked file's name as the picker shows it, or def.

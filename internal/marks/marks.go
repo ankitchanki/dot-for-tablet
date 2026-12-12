@@ -21,13 +21,33 @@ const (
 	maxLen  = 24 // characters in a tag
 )
 
-// Mark is one notebook's pin and tags.
-type Mark struct {
-	Pinned bool     `json:",omitempty"`
-	Tags   []string `json:",omitempty"`
+// PDFView remembers where the reader left a PDF notebook. Offsets are
+// document points, not device pixels. Zero zoom means automatic page fit.
+type PDFView struct {
+	Zoom, X, Y float32
+	Page       int `json:",omitempty"` // one-based page; zero omits the first page
 }
 
-func (m Mark) empty() bool { return !m.Pinned && len(m.Tags) == 0 }
+// PDFMargin controls the adjacent writable page-note column. Width is
+// the right pane's percent of the workspace; zero means its default.
+type PDFMargin struct {
+	Enabled bool `json:",omitempty"`
+	Width   int  `json:",omitempty"`
+}
+
+// Mark is private local metadata, not part of the exported notebook.
+type Mark struct {
+	Pinned     bool      `json:",omitempty"`
+	Tags       []string  `json:",omitempty"`
+	View       PDFView   `json:",omitzero"`
+	Margin     PDFMargin `json:",omitzero"`
+	StudyMoves []string  `json:",omitempty"`
+}
+
+func (m Mark) empty() bool {
+	return !m.Pinned && len(m.Tags) == 0 && m.View == (PDFView{}) &&
+		m.Margin == (PDFMargin{}) && len(m.StudyMoves) == 0
+}
 
 // Has reports whether the notebook has tag (in any case).
 func (m Mark) Has(tag string) bool {
@@ -133,6 +153,27 @@ func put(m map[string]Mark, path string, k Mark) {
 	}
 }
 
+// SetPDFView updates only reading state, preserving pins and tags.
+func SetPDFView(path string, v PDFView) error {
+	path = filepath.Clean(path)
+	return change(func(m map[string]Mark) {
+		k := m[path]
+		k.View = v
+		put(m, path, k)
+	})
+}
+
+// SetPDFMargin changes only the page-note layout. Pin, tags, reading
+// position and zoom remain untouched.
+func SetPDFMargin(path string, value PDFMargin) error {
+	path = filepath.Clean(path)
+	return change(func(m map[string]Mark) {
+		k := m[path]
+		k.Margin = value
+		put(m, path, k)
+	})
+}
+
 // Pin pins the notebook at path, or unpins it.
 func Pin(path string, on bool) error {
 	path = filepath.Clean(path)
@@ -173,9 +214,17 @@ func RemoveTag(path, tag string) error {
 func Rename(old, path string) error {
 	old, path = filepath.Clean(old), filepath.Clean(path)
 	return change(func(m map[string]Mark) {
-		k := m[old]
-		delete(m, old)
-		put(m, path, k)
+		if old == path {
+			return
+		}
+		src, dst := m[old], m[path]
+		// Paths can be reused. Keep rename hints with the original path;
+		// reading state and user marks follow the renamed file.
+		dst.Pinned, dst.Tags, dst.View, dst.Margin = src.Pinned, src.Tags, src.View, src.Margin
+		src.Pinned, src.Tags, src.View, src.Margin = false, nil, PDFView{}, PDFMargin{}
+		put(m, old, src)
+		put(m, path, dst)
+		addStudyMove(m, old, path)
 	})
 }
 

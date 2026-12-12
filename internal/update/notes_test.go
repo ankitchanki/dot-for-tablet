@@ -6,9 +6,9 @@ func TestParseNotes(t *testing.T) {
 	n := ParseNotes(`dot! 0.15.1 gives the **fit button a one-key shortcut**: press **W**.
 
 ### Downloads
-- **macOS:** ` + "`dot.dmg`" + `
+- **Android:** ` + "`dot-android-tab.apk`" + `
 
-macOS: the app isn't notarized yet.
+Use the Android installer.
 
 ### New
 - **W fits the page to the width**, see [the docs](https://x.y). Change it in *Settings*

@@ -2,5 +2,5 @@
 
 package ui
 
-// openOnAndroid opens target on Android; elsewhere it does nothing.
-func openOnAndroid(target string) bool { return false }
+// openExternal opens target on Android; elsewhere it does nothing.
+func openExternal(target string) {}

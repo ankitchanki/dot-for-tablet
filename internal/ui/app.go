@@ -4,8 +4,8 @@ package ui
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -13,9 +13,7 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -35,16 +33,15 @@ import (
 	"gioui.org/widget/material"
 	"gioui.org/x/explorer"
 
-	"dot/internal/account"
 	"dot/internal/canvas"
-	"dot/internal/clipboard"
 	"dot/internal/document"
 	"dot/internal/export"
+	"dot/internal/idletrim"
 	"dot/internal/ink"
 	"dot/internal/input"
+	"dot/internal/marks"
 	"dot/internal/pdf"
 	"dot/internal/settings"
-	"dot/internal/stats"
 )
 
 var debugKeys = os.Getenv("DOT_DEBUG") != ""
@@ -78,28 +75,9 @@ var (
 	}
 )
 
-// paste handles ⌘V: whatever was copied most recently wins — an image or
-// text from another app, or ink copied inside dot!.
+// Paste ink inside the notebook. Focused text fields use Gio's Android
+// clipboard handling; the canvas never probes external clipboard programs.
 func (a *App) paste() {
-	sysNewer := clipboard.ChangeCount() != a.copyMark
-	if sysNewer || !a.cv.HasClipboard() {
-		if img := clipboard.Image(); img != nil {
-			if err := a.cv.InsertImage(img); err != nil {
-				a.notify("Couldn't paste image: " + err.Error())
-			} else {
-				a.notify("Image pasted · drag corners to resize · Crop in the bar")
-			}
-			return
-		}
-	}
-	if a.cv.HasClipboard() && !sysNewer {
-		a.cv.Paste()
-		return
-	}
-	if t := strings.TrimSpace(clipboard.Text()); t != "" {
-		a.cv.InsertText(t)
-		return
-	}
 	if a.cv.HasClipboard() {
 		a.cv.Paste()
 		return
@@ -107,11 +85,7 @@ func (a *App) paste() {
 	a.notify("Nothing to paste")
 }
 
-// clipboardImages: this system can take a picture on the clipboard.
-var clipboardImages = runtime.GOOS == "darwin" || runtime.GOOS == "linux"
-
-// exportSelection copies the selection as a picture, or saves it as a
-// PNG (transparent background, 4× sharp) or SVG (vectors).
+// exportSelection saves the selection as a PNG or SVG.
 func (a *App) exportSelection(how string) {
 	items := a.cv.SelectedItems()
 	if len(items) == 0 {
@@ -132,13 +106,6 @@ func (a *App) exportSelection(how string) {
 		a.notify("Export failed: " + err.Error())
 		return
 	}
-	if how == "copy" {
-		if clipboard.SetImage(data) {
-			a.notify("Copied as a picture: paste it into slides, docs or chats")
-			return
-		}
-		a.notify("Couldn't copy a picture here, so saving it instead")
-	}
 	a.exportBytes(a.baseName()+" selection.png", data, "Saved the selection as PNG")
 }
 
@@ -153,7 +120,7 @@ func (a *App) insertPDFPages() {
 		defer rc.Close()
 		path := pickedPath(rc)
 		if path == "" { // no file path (Android, a sandboxed picker): keep a copy
-			data, err := io.ReadAll(rc)
+			data, err := readPickedFile(rc)
 			if err != nil {
 				return func() { a.notify("Couldn't read PDF: " + err.Error()) }
 			}
@@ -168,7 +135,7 @@ func (a *App) insertPDFPages() {
 		}
 		return func() {
 			a.insertPages(document.NewPDFDocument(path, sizes).Pages)
-			a.notify(fmt.Sprintf("Added %d %s from %s", len(sizes), plural(len(sizes), "page"), filepath.Base(path)))
+			a.notifyImportSuccess(fmt.Sprintf("Added %d %s from %s", len(sizes), plural(len(sizes), "page"), filepath.Base(path)))
 		}
 	})
 }
@@ -204,7 +171,7 @@ func (a *App) insertImagePage() {
 			}
 			p.TopLayer().Items = []document.Item{document.WithLock(el, true)}
 			a.insertPages([]*document.Page{p})
-			a.notify("Added the picture as a page")
+			a.notifyImportSuccess("Added the picture as a page")
 		}
 	})
 }
@@ -218,7 +185,6 @@ func (a *App) insertPages(pages []*document.Page) {
 		batch = append(batch, &document.InsertPage{Index: at + k, Page: p})
 	}
 	a.hist.Do(a.doc, batch)
-	stats.Add("page.add", int64(len(pages)))
 	a.cv.ScrollToPage(at)
 }
 
@@ -361,15 +327,27 @@ func (a *App) setPaperColor(c color.NRGBA, commit bool) {
 }
 
 type App struct {
-	w   *app.Window
-	th  *material.Theme
-	exp *explorer.Explorer
+	pageNotes        pdfPageNotesState
+	studyLinks       studyLinkUI
+	pageNotesParent  *App
+	backupParent     *App
+	pageNoteDraft    string
+	pageNoteObserved uint64
+	pageNoteSeenAt   time.Time
+	pageNoteFitWidth int
+	pageNoteFitPrev  float32
+	pdfSticky        pdfStickyState
+	diagnostic       diagnosticState
+	w                *app.Window
+	th               *material.Theme
+	exp              *explorer.Explorer
 
-	doc  *document.Document
-	hist *document.History
-	in   *input.Provider
-	cv   *canvas.Canvas
-	cfg  settings.Settings
+	doc        *document.Document
+	hist       *document.History
+	pageLayers pageLayerPanel
+	in         *input.Provider
+	cv         *canvas.Canvas
+	cfg        settings.Settings
 
 	opts         Options
 	id           int64
@@ -385,30 +363,20 @@ type App struct {
 	onHome       atomic.Bool                // Home is showing (for the folder watch)
 	watch        atomic.Pointer[watchState] // what the folder watch looks at
 	watchOnce    sync.Once
-	homeShown    bool // Home / Analytics were showing last frame: free them on leaving
-	statsShown   bool
-	boardShown   bool
-	copyMark     int64 // system clipboard change count when ink was last copied
+	homeShown    bool // Home was showing last frame: free its resources on leaving
 
 	showPages, showSetup, showMenu, showStyle, showHelp bool
 	allPages                                            bool
-	focus                                               bool // hide everything but the page and dock; badges wait
+	focus                                               bool // hide everything but the page and dock
 	focusHint                                           focusHint
+	reading                                             pdfReading
 	pdfLast                                             pdfShown // what reportPDFs last saw of this side
 	pdfSides                                            int      // how many sides it last reported
 	home                                                bool     // the Home page (all notebooks) is showing
 	homeUI                                              homeState
-	statsUI                                             statsState
-	boardUI                                             boardState    // the Leaderboard page
 	settingsUI                                          settingsState // the Settings page
 	moves                                               map[*widget.Clickable]move
 	slides                                              map[any]slide
-	signCancel                                          context.CancelFunc // set while waiting for a Google sign-in
-	pops                                                []stats.Badge      // badges sliding in, oldest first
-	useTag                                              struct{}           // sees every click in the window (see watchUse)
-	levelUI                                             levelState
-	recapCheck                                          time.Time // when due recaps were last looked for
-	popAt                                               time.Time // when the first of pops came in
 	exportUI                                            exportState
 	homeLogo                                            widget.Clickable
 	pointerAt                                           image.Point          // last pointer position in the window
@@ -458,13 +426,14 @@ type App struct {
 	presets                                []*template // in Page setup
 	stickersBtn, selSticker                widget.Clickable
 	selExport, selExportBack               widget.Clickable
-	selCopyPNG, selPNG, selSVG             widget.Clickable
+	selPNG, selSVG                         widget.Clickable
 	selExporting                           bool // the selection bar shows its export choices
 	// Split view: pane is a second app on the right of this window; this
 	// side (or isPane, the right one) has the keyboard unless keysOff.
 	pane                                                             *App
 	isPane, keysOff                                                  bool
-	paneActive                                                       bool    // the right side was clicked last
+	paneActive                                                       bool // the right side was clicked last
+	splitTabs                                                        splitTabsState
 	splitFrac                                                        float32 // the left side's share of the width
 	splitDrag                                                        bool
 	splitHover                                                       bool             // the pointer is over the middle bar
@@ -478,8 +447,9 @@ type App struct {
 	actionsW                                                         int                 // px width of the top-right buttons
 	zoomCtl                                                          [6]widget.Clickable // back, forward, new line, less, more, close
 	menuBtn, undoBtn, redoBtn, pagesBtn, setupBtn, helpBtn, styleBtn widget.Clickable
+	penTextBtn                                                       widget.Clickable
 	backdrop                                                         widget.Clickable
-	menuItems                                                        [16]widget.Clickable
+	menuItems                                                        [15]widget.Clickable
 	menuList                                                         widget.List      // the ☰ menu, when it scrolls (tablets)
 	cornersBtn                                                       widget.Clickable // a tablet's show / hide for the corner buttons
 	quickState                                                                        // a tablet's floating pen / shape bar (quickbar.go)
@@ -506,6 +476,7 @@ type App struct {
 	penW, hiW, erW, sensF, smoothF                                   widget.Float
 	taperB, snapB, hlSnapB                                           widget.Bool
 	selDelete, selDup, selCopy, selCut                               widget.Clickable
+	selCleanInk                                                      widget.Clickable
 	selColors                                                        [8]widget.Clickable
 	selectAll                                                        widget.Clickable
 	zoomIn, zoomOut, fit                                             widget.Clickable
@@ -523,6 +494,9 @@ type App struct {
 	customW, customH                                                 widget.Editor
 	thumbs, setupList, styleList                                     widget.List
 	thumbClicks                                                      []widget.Clickable
+	pdfOutline                                                       outlinePanel
+	chapters                                                         chapterPanelState
+	recall                                                           recallDialogState
 }
 
 // Options connect a window to the rest of the app.
@@ -536,27 +510,12 @@ var windowSeq atomic.Int64
 // Run drives one window until it closes. path may be empty. Each window
 // has its own document, undo history and tools.
 func Run(w *app.Window, path string, opts Options) error {
+	beginTabletLaunchDiagnostics()
 	th := material.NewTheme()
 	th.Shaper = canvas.Shaper() // includes the text-tool fonts (Sans, Serif, Mono)
 	th.Palette = material.Palette{Fg: cText, Bg: cSurface, ContrastBg: cAccent, ContrastFg: cWhite}
 	a := newApp(w, th, explorer.NewExplorer(w), input.NewProvider(), opts)
 	in := a.in
-	menu := newMenuWindow(w.Invalidate)
-	liveWindows.add(w)
-	defer liveWindows.remove(w)
-	// Once per run; the backup goes in the notebook folder. A signed-in
-	// account has stats of its own.
-	signedIn, _ := account.Current()
-	stats.OpenAs(a.cfg.Dir(), signedIn.User.ID)
-	account.Start() // background sync every 2 hours, only when signed in and the stats changed
-	account.OnSignedOut = func() {
-		a.async(func() func() {
-			return func() {
-				a.accountChanged()
-				a.notify("Signed out: please sign in again")
-			}
-		})
-	}
 	applyTheme(a.cfg.Theme == "light", th)
 
 	if path != "" {
@@ -577,7 +536,10 @@ func Run(w *app.Window, path string, opts Options) error {
 	// another one has the window, so frames are clocked here.
 	idle := a
 	var back windowBack
-	go idle.releaseMemoryWhenIdle()
+	var chrome tabletWindowChrome
+	stopIdle := make(chan struct{})
+	defer close(stopIdle)
+	go idle.releaseMemoryWhenIdle(stopIdle)
 	var ops op.Ops
 	for {
 		if a.promote != nil { // the left side was closed, or the sides swapped
@@ -588,25 +550,27 @@ func Run(w *app.Window, path string, opts Options) error {
 		ev := w.Event()
 		a.exp.ListenEvents(ev)
 		switch e := ev.(type) {
-		case app.ConfigEvent:
-			menu.focused(e.Config.Focused)
 		case app.DestroyEvent:
-			menu.closed()
+			a.flushPageNotes()
+			a.flushPDFViews()
 			canvas.UsePDFs(a.w, nil) // its PDFs' memory can go
 			settings.Save(a.collectSettings())
-			stats.Flush()
-			account.FinalSync(3 * time.Second) // send the last stats, if online
 			return e.Err
 		case app.ViewEvent:
+			if !e.Valid() {
+				a.suspendPageNotes()
+				a.flushPDFViews()
+			}
 			in.Attach(e)
 			back.attach(e)
+		case app.ConfigEvent:
+			if !e.Config.Focused {
+				a.suspendPageNotes()
+			}
 		case *app.ClosingEvent:
-			stats.Flush()
-			// Never lose work: save synchronously on close.
-			for _, x := range []*App{a, a.pane} {
-				if x != nil && x.doc.Dirty {
-					x.saveNow(x.savePath())
-				}
+			if !a.saveWindowForClose() {
+				e.Abort()
+				a.redraw()
 			}
 		case app.FrameEvent:
 			idle.lastFrame.Store(time.Now().UnixNano())
@@ -616,13 +580,18 @@ func Run(w *app.Window, path string, opts Options) error {
 			if a.pane != nil {
 				a.pane.drainResults()
 			}
+			a.pollTabletOpen()
+			callbackEnd := diagnosticFrameMark()
 			back.frame(a)
-			menu.run(gtx, a)
-			menu.layout(scaled(gtx, float32(uiScale)/100), a, menuBarShown(a))
-			menu.note(gtx, a)
+			// A tablet draws its own controls. Do not build an invisible menu,
+			// copy Recents or query focus for every frame.
+			a.diagnosticPenDockReset()
+			a.layoutWindow(scaled(gtx, float32(uiScale)/100))
+			chrome.draw(w, a, e, gtx)
 			back.sync(a)
 			t1 := time.Now()
 			e.Frame(gtx.Ops)
+			a.diagnosticFrame(e.Now, t0, callbackEnd, t1, e.Size)
 			if os.Getenv("DOT_DEBUG") != "" {
 				fmt.Fprintf(os.Stderr, "frame layout=%v gpu=%v\n", t1.Sub(t0).Round(time.Microsecond), time.Since(t1).Round(time.Microsecond))
 			}
@@ -645,6 +614,9 @@ func (a *App) lastNotebook() string {
 func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input.Provider, opts Options) *App {
 	hist := &document.History{Limit: 1000}
 	cfg := settings.Load()
+	if touchUI {
+		marks.Load() // Open Last can bypass Home and its metadata scan
+	}
 	initKeymap(cfg.Keys)
 	doc := newFromDefaults(cfg)
 	a := &App{
@@ -668,17 +640,20 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 	accentName = cfg.Accent
 	setUIScale(cfg.UIScale)
 	a.opts, a.id = opts, windowSeq.Add(1)
-	in.SetWake(w.Invalidate) // trackpad gestures arrive outside Gio's event loop
 	a.cv.Wake = w.Invalidate // PDF pages finish rendering in the background
 	a.cv.SetPointerImage = app.SetCrosshairImage
 	a.cv.OnScrollPastEnd, a.cv.OnAddPage = a.addPageAtEnd, a.addPageAtEnd
 	a.cv.OnUndo, a.cv.OnRedo = a.undo, a.redo
 	a.cv.OnOpenLink = a.openWebLink
+	a.cv.OnStylusStroke = a.penDockFollowStroke
 	return a
 }
 
 func (a *App) applySettings() {
 	s, cv := a.cfg, a.cv
+	if setTabletLivePenPreview != nil {
+		a.settingsUI.livePenPreviewAvailable = setTabletLivePenPreview(s.LivePenPreview)
+	}
 	nrgba := func(v [4]uint8) color.NRGBA { return color.NRGBA{v[0], v[1], v[2], v[3]} }
 	cv.PenColor, cv.PenWidth, cv.PenStyle = nrgba(s.PenColor), s.PenWidth, ink.Style(s.PenStyle)
 	if int(cv.PenStyle) >= len(ink.StyleNames) {
@@ -687,7 +662,7 @@ func (a *App) applySettings() {
 	cv.Ink = ink.Config{Sensitivity: s.Sensitivity, Smoothing: s.Smoothing, Taper: s.Taper}
 	cv.SnapShapes, cv.PenCrosshair = s.SnapShapes, s.PenCrosshair
 	cv.HighlighterColor, cv.HighlighterWidth = nrgba(s.HighlighterColor), s.HighlighterWidth
-	cv.HighlightSnap = s.HighlightSnap
+	cv.HighlightSnap, cv.HighlightHoldMode = s.HighlightSnap, max(0, min(2, s.HighlightHoldMode))
 	cv.EraserRadius, cv.EraserMode = s.EraserRadius, canvas.EraserMode(s.EraserMode)
 	cv.ShapeKind, cv.TextSize = ink.Shape(s.ShapeKind), s.TextSize
 	if s.TextFont != "" {
@@ -714,7 +689,7 @@ func (a *App) collectSettings() settings.Settings {
 	s.PenColor, s.PenWidth, s.PenStyle = arr(cv.PenColor), cv.PenWidth, int(cv.PenStyle)
 	s.Sensitivity, s.Smoothing, s.Taper, s.SnapShapes = cv.Ink.Sensitivity, cv.Ink.Smoothing, cv.Ink.Taper, cv.SnapShapes
 	s.HighlighterColor, s.HighlighterWidth = arr(cv.HighlighterColor), cv.HighlighterWidth
-	s.HighlightSnap, s.PenCrosshair = cv.HighlightSnap, cv.PenCrosshair
+	s.HighlightSnap, s.HighlightHoldMode, s.PenCrosshair = cv.HighlightSnap, cv.HighlightHoldMode, cv.PenCrosshair
 	s.EraserRadius, s.EraserMode = cv.EraserRadius, int(cv.EraserMode)
 	s.ShapeKind, s.TextSize, s.ShowPages = int(cv.ShapeKind), cv.TextSize, a.showPages
 	s.TextFont, s.TextBold, s.TextItalic = cv.TextFont, cv.TextBold, cv.TextItalic
@@ -729,18 +704,42 @@ func (a *App) collectSettings() settings.Settings {
 }
 
 func (a *App) notify(msg string) {
+	diagnosticNotice(msg)
 	a.toast, a.toastUntil = msg, time.Now().Add(toastFor)
 }
 
 func (a *App) setDocument(d *document.Document, path string) {
+	if !a.closePageNotes() {
+		return
+	}
+	a.pageNotes.icons = nil
+	a.pageLayers = pageLayerPanel{}
+	a.studyLinks.reset()
+	a.pageNotes.fingerprints = nil
+	a.pageNoteDraft = ""
+	a.pageNoteObserved = 0
+	a.pageNoteSeenAt = time.Time{}
+	a.pageNoteFitWidth = 0
+	a.rememberPDF(nil)
+	a.finishPDFSticky(true)
+	a.pdfSticky.markers = nil
 	a.dropFind()
+	a.pdfOutline = outlinePanel{}
+	a.chapters = chapterPanelState{}
+	a.recall = recallDialogState{}
+	a.resetExport()
 	a.doc, a.path = d, path
 	a.hist = &document.History{Limit: 1000}
 	a.cv.History = a.hist
 	a.cv.SetDocument(d)
+	a.reading = pdfReading{}
+	if touchUI && path != "" {
+		a.reading.saved = marks.Of(path).View
+		a.cv.RestorePDFView(a.reading.saved)
+	}
 	// Match the ink to the paper, as on dark Xournal++ notebooks.
 	a.matchInk(d.Pages[0])
-	if path != "" {
+	if path != "" && a.pageNotesParent == nil {
 		a.cfg.AddRecent(path)
 		settings.Save(a.collectSettings())
 	}
@@ -756,6 +755,16 @@ func (a *App) matchInk(p *document.Page) {
 }
 
 func (a *App) openPath(path string) error {
+	if a.pageNotesParent != nil {
+		return fmt.Errorf("close the page note before opening another document")
+	}
+	if !a.closePageNotes() {
+		return fmt.Errorf("the current page note could not be saved")
+	}
+	if isStyledHTMLPath(path) {
+		a.openStyledHTML(path, nil)
+		return nil
+	}
 	if strings.EqualFold(filepath.Ext(path), ".pdf") {
 		a.openPDF(path)
 		return nil
@@ -768,7 +777,7 @@ func (a *App) openPath(path string) error {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
 	a.setDocument(d, path)
-	a.notify("Opened " + filepath.Base(path))
+	a.notifyImportSuccess("Opened " + filepath.Base(path))
 	return nil
 }
 
@@ -776,6 +785,13 @@ func (a *App) openPath(path string) error {
 // moment to parse) and shows it when ready. The open notebook is saved
 // in the background first.
 func (a *App) openAsync(path string, then func()) {
+	if a.pageNotesParent != nil || !a.closePageNotes() {
+		return
+	}
+	if isStyledHTMLPath(path) {
+		a.openStyledHTML(path, then)
+		return
+	}
 	if strings.EqualFold(filepath.Ext(path), ".pdf") {
 		a.openPDF(path)
 		return
@@ -792,7 +808,7 @@ func (a *App) openAsync(path string, then func()) {
 			}
 			a.setDocument(d, path)
 			a.home = false
-			a.notify("Opened " + filepath.Base(path))
+			a.notifyImportSuccess("Opened " + filepath.Base(path))
 			if then != nil {
 				then()
 			}
@@ -803,28 +819,38 @@ func (a *App) openAsync(path string, then func()) {
 // saveBehind writes the current notebook in the background if it has
 // unsaved changes (before switching to another one).
 func (a *App) saveBehind() {
+	a.finishPDFSticky(true)
 	if !a.doc.Dirty || isEmpty(a.doc) {
 		return
 	}
 	path, snap := a.savePath(), a.doc.Snapshot()
 	a.cfg.AddRecent(path)
-	go func() {
-		if data, err := encodeDoc(snap, path); err == nil {
-			os.MkdirAll(filepath.Dir(path), 0o755)
-			writeAtomic(path, data)
-		}
-	}()
+	save := reserveNotebookSave(path)
+	go save(snap)
 }
 
 // releaseMemoryWhenIdle hands freed memory back to the system once the
 // window has been idle for a while (after heavy work such as zooming out
 // over a long notebook), instead of keeping it reserved.
-func (a *App) releaseMemoryWhenIdle() {
+func (a *App) releaseMemoryWhenIdle(stop <-chan struct{}) {
+	if touchUI {
+		idletrim.Watch(stop, func() time.Duration {
+			return time.Since(time.Unix(0, a.lastFrame.Load()))
+		}, debug.FreeOSMemory)
+		return
+	}
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
 	released := true
-	for range time.Tick(5 * time.Second) {
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
 		idle := time.Since(time.Unix(0, a.lastFrame.Load()))
 		switch {
-		case idle < 8*time.Second:
+		case idle < idletrim.Quiet:
 			released = false
 		case !released:
 			debug.FreeOSMemory()
@@ -871,7 +897,7 @@ func (a *App) updateTitle() {
 	if a.home {
 		name = "Home"
 	}
-	if t := name + " — dot!" + titleSuffix(); t != a.winTitle {
+	if t := name + " — dot!"; t != a.winTitle {
 		a.winTitle = t
 		a.w.Option(app.Title(t))
 	}
@@ -880,11 +906,13 @@ func (a *App) updateTitle() {
 // ---- file actions ----
 
 func (a *App) newNotebook() {
+	if a.pageNotesParent != nil || !a.closePageNotes() {
+		return
+	}
 	if a.doc.Dirty {
 		a.saveNow(a.savePath())
 	}
 	a.setDocument(newFromDefaults(a.cfg), "")
-	stats.Count("notebook.new")
 	a.notify("New notebook")
 }
 
@@ -894,7 +922,7 @@ func (a *App) doOpen() {
 	if touchUI {
 		// Keep Files unrestricted: providers may identify Markdown as
 		// text/markdown, text/plain or just application/octet-stream.
-		exts = append(exts, "md", "markdown", "html", "htm")
+		exts = append(exts, "md", "markdown", "html", "htm", "xhtml", "txt")
 		dir, format = a.cfg.Dir(), a.newExt()
 	}
 	a.async(func() func() {
@@ -911,7 +939,7 @@ func (a *App) doOpen() {
 		name := pickedPath(rc)
 		if name == "" && touchUI { // Android: no path, so open a copy kept with the notebooks
 			if n := pickedName(rc, ""); n != "" {
-				data, err := io.ReadAll(rc)
+				data, err := readPickedFile(rc)
 				if err != nil {
 					return func() { a.notify("Couldn't read " + n + ": " + err.Error()) }
 				}
@@ -938,7 +966,7 @@ func (a *App) doOpen() {
 				}
 				a.setDocument(d, name)
 				a.home = false
-				a.notify("Opened " + filepath.Base(name))
+				a.notifyImportSuccess("Opened " + filepath.Base(name))
 			}
 		}
 		d, err := document.Load(rc)
@@ -955,7 +983,7 @@ func (a *App) doOpen() {
 			}
 			d.ResolvePDFs(path)
 			a.setDocument(d, path)
-			a.notify("Opened " + filepath.Base(path))
+			a.notifyImportSuccess("Opened " + filepath.Base(path))
 		}
 	})
 }
@@ -994,7 +1022,7 @@ func (a *App) chooseBackgroundImage() {
 					f.Background.Soften = 0.2
 				}
 			})
-			a.notify("Background image set · use Soften to make writing easier to read")
+			a.notifyImportSuccess("Background image set · use Soften to make writing easier to read")
 		}
 	})
 }
@@ -1002,7 +1030,7 @@ func (a *App) chooseBackgroundImage() {
 // chooseSaveFolder lets the user pick where notebooks are saved.
 func (a *App) chooseSaveFolder() { a.chooseSaveFolderThen(nil) }
 
-// chooseSaveFolderThen asks for the notebook folder (Finder / Explorer)
+// chooseSaveFolderThen asks for the notebook folder
 // and runs then once one is picked (not if the dialog is cancelled).
 func (a *App) chooseSaveFolderThen(then func()) {
 	a.async(func() func() {
@@ -1017,7 +1045,6 @@ func (a *App) chooseSaveFolderThen(then func()) {
 			a.cfg.SaveDir = dir
 			a.homeUI.dir = "" // show the new folder from its top
 			settings.Save(a.collectSettings())
-			stats.SetBackupDir(dir)
 			a.notify("New notebooks save to " + shortPath(dir))
 			if a.home {
 				a.scanNotes() // show the new folder's notebooks
@@ -1026,7 +1053,7 @@ func (a *App) chooseSaveFolderThen(then func()) {
 	})
 }
 
-// revealSaveFolder opens the save folder in Finder / Explorer.
+// revealSaveFolder is unused with app-private tablet storage.
 func (a *App) revealSaveFolder() {
 	dir := a.cfg.Dir()
 	os.MkdirAll(dir, 0o755)
@@ -1042,25 +1069,6 @@ func (a *App) openWebLink(link string) {
 		return
 	}
 	a.notify("Only web and email links can be opened")
-}
-
-// openExternal opens a folder or web link with the system's default app.
-func openExternal(target string) {
-	if openOnAndroid(target) {
-		return
-	}
-	switch runtime.GOOS {
-	case "windows":
-		if strings.HasPrefix(target, "http") {
-			exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
-		} else {
-			exec.Command("explorer", target).Start()
-		}
-	case "darwin":
-		exec.Command("open", target).Start()
-	default:
-		exec.Command("xdg-open", target).Start()
-	}
 }
 
 // shortPath shows a path with ~ for the home folder.
@@ -1087,7 +1095,7 @@ func (a *App) choosePDF() {
 		defer rc.Close()
 		path := pickedPath(rc)
 		if path == "" { // no file path (Android, a sandboxed picker): keep a copy
-			data, err := io.ReadAll(rc)
+			data, err := readPickedFile(rc)
 			if err != nil {
 				return func() { a.notify("Couldn't read PDF: " + err.Error()) }
 			}
@@ -1104,6 +1112,9 @@ func (a *App) choosePDF() {
 // your other notebooks (in the save folder, <name>.dott or .xopp) that points at the
 // PDF; opening the same PDF again resumes it.
 func (a *App) openPDF(path string) {
+	if a.pageNotesParent != nil || !a.closePageNotes() {
+		return
+	}
 	if touchUI {
 		a.openPDFTouch(path)
 		return
@@ -1141,7 +1152,6 @@ func (a *App) openPDF(path string) {
 		}
 		return func() {
 			a.setDocument(document.NewPDFDocument(path, sizes), notes)
-			stats.Count("pdf.open")
 			a.home = false
 			a.doSave(false, true) // create the notebook in the save folder right away
 			a.notify(fmt.Sprintf("%s · %d pages · write anywhere, then %s to export", filepath.Base(path), len(sizes), keyLabel(actExport)))
@@ -1192,15 +1202,15 @@ func (a *App) newExt() string {
 
 // saveNow saves synchronously (used on close and before switching files).
 func (a *App) saveNow(path string) {
-	data, err := a.encodeFor(path)
-	if err == nil {
-		os.MkdirAll(filepath.Dir(path), 0o755)
-		err = writeAtomic(path, data)
+	a.finishPDFSticky(false)
+	err := reserveNotebookSave(path)(a.doc)
+	if err != errSaveSuperseded {
+		a.saved(path, err, "")
 	}
-	a.saved(path, err, "")
 }
 
 func (a *App) doSave(as bool, quiet bool) {
+	a.finishPDFSticky(false)
 	a.lastAutosave = time.Now()
 	if !as {
 		// A second tablet import can finish before the first notebook
@@ -1215,6 +1225,9 @@ func (a *App) doSave(as bool, quiet bool) {
 			a.saving = make(map[string]bool)
 		}
 		snap := a.doc.Snapshot() // cheap; encoding happens off the UI thread
+		if a.pageNotesParent != nil {
+			a.cv.CopyTextDraft(snap)
+		}
 		a.saving[key] = true
 		msg := "Saved"
 		if quiet {
@@ -1224,15 +1237,14 @@ func (a *App) doSave(as bool, quiet bool) {
 			msg = "Saved to " + shortPath(a.cfg.Dir())
 		}
 		doc := a.doc
+		save := reserveNotebookSave(path)
 		a.async(func() func() {
-			data, err := encodeDoc(snap, path)
-			if err == nil {
-				os.MkdirAll(filepath.Dir(path), 0o755)
-				err = writeAtomic(path, data)
-			}
+			err := save(snap)
 			return func() {
 				delete(a.saving, key)
-				if a.doc != doc { // switched notebooks meanwhile
+				// A synchronous save can also finish while this callback
+				// is queued. Don't re-mark its newer snapshot dirty.
+				if a.doc != doc || err == errSaveSuperseded || (!doc.Dirty && doc.Edits != snap.Edits) {
 					return
 				}
 				a.savedUpTo(path, err, msg, snap.Edits)
@@ -1266,8 +1278,8 @@ func (a *App) doSave(as bool, quiet bool) {
 			err = cerr
 		}
 		p := pickedPath(wc)
-		if p == "" {
-			if _, ok := wc.(interface{ Name() string }); ok { // Android: saved where the user chose; this notebook stays where it was
+		if p == "" || a.pageNotesParent != nil {
+			if _, ok := wc.(interface{ Name() string }); ok { // Android or page notes: a saved copy never replaces the active notebook
 				return func() {
 					if err != nil {
 						a.notify("Save failed: " + err.Error())
@@ -1295,13 +1307,18 @@ func (a *App) savedUpTo(path string, err error, msg string, edits uint64) {
 	}
 	a.path = path
 	a.doc.Dirty = a.doc.Edits != edits
-	a.cfg.AddRecent(path)
+	if a.pageNotesParent == nil {
+		a.cfg.AddRecent(path)
+	}
 	if msg != "" {
 		a.notify(msg + " · " + filepath.Base(path))
 	}
 }
 
 func (a *App) baseName() string {
+	if a.pageNotesParent != nil {
+		return fmt.Sprintf("Page %d notes", a.pageNotesParent.pageNotes.page)
+	}
 	if a.path == "" {
 		return "Untitled"
 	}
@@ -1320,19 +1337,13 @@ func (a *App) exportPNG() {
 
 func (a *App) exportBytes(name string, data []byte, msg string) {
 	a.async(func() func() {
-		wc, err := a.exp.CreateFile(name)
-		if err != nil {
-			return a.pickFailed(err)
-		}
-		_, err = wc.Write(data)
-		if cerr := wc.Close(); err == nil {
-			err = cerr
-		}
+		err := saveExportFile(a.exp.CreateFile, name, data)
 		return func() {
 			if err != nil {
-				a.notify("Export failed: " + err.Error())
+				if !errors.Is(err, explorer.ErrUserDecline) {
+					a.notify("Export failed: " + err.Error())
+				}
 			} else {
-				stats.Count("export")
 				a.notify(msg)
 			}
 		}
@@ -1430,7 +1441,6 @@ func (a *App) setSize(w, h float32) {
 func (a *App) insertPage(p *document.Page) {
 	i := a.cv.Current() + 1
 	a.hist.Do(a.doc, &document.InsertPage{Index: i, Page: p})
-	stats.Count("page.add")
 	a.cv.ScrollToPage(i)
 }
 
@@ -1450,6 +1460,7 @@ func (a *App) onDark() bool {
 }
 
 func (a *App) undo() {
+	a.finishPDFSticky(true)
 	a.cv.ClearSelection()
 	dark := a.onDark()
 	if !a.hist.Undo(a.doc) {
@@ -1461,6 +1472,7 @@ func (a *App) undo() {
 }
 
 func (a *App) redo() {
+	a.finishPDFSticky(true)
 	a.cv.ClearSelection()
 	dark := a.onDark()
 	if !a.hist.Redo(a.doc) {
@@ -1477,12 +1489,28 @@ func (a *App) layout(gtx C) {
 	a.pageChanges()
 	// Each window has its own material theme: keep it on the app's theme.
 	a.th.Palette.Fg, a.th.Palette.Bg = cText, cSurface
-	a.handleKeys(gtx)
-	a.handleClicks(gtx)
+	if !a.homeUI.saving {
+		a.handleKeys(gtx)
+	}
+	if !a.homeUI.saving {
+		a.recallEntryClicks(gtx)
+		a.handleClicks(gtx)
+	}
+	if a.homeUI.saving {
+		// No notebook or library input until the ordered write finishes.
+		// The worker invalidates the window; do not poll or animate here.
+		paint.Fill(gtx.Ops, homeBG)
+		at(gtx, layout.Center, layout.Inset{}, func(gtx C) D {
+			return a.text(gtx, "Saving notebook…", cMuted, 15)
+		})
+		return
+	}
 	a.updateTitle()
 
 	// Autosave: notebooks are never more than ~20 s behind.
-	if a.doc.Dirty {
+	if a.pageNotesParent != nil {
+		a.pageNoteAutosave(gtx)
+	} else if a.doc.Dirty {
 		if due := a.lastAutosave.Add(a.autosaveEvery()); gtx.Now.After(due) {
 			a.doSave(false, true)
 		} else {
@@ -1494,22 +1522,22 @@ func (a *App) layout(gtx C) {
 		defer a.showPenDockGuide(gtx)
 	}
 	// Notices come in over everything (writing too).
-	a.queueBadges(gtx.Now)
-	a.checkRecaps(gtx)
 	a.maybeCheckUpdate(gtx)
 	defer a.notices(gtx)
-	defer a.watchUse(gtx)
 	if a.home {
-		switch { // the page beside the sidebar
-		case a.boardUI.on:
-			a.boardClicks(gtx)
-		case a.statsUI.on:
-			a.statsClicks(gtx)
-		case a.settingsUI.on:
+		// The normal click pass above already drained the notebook's controls
+		// and synced its writing preferences. While scrolling Settings there
+		// is no notebook menu to poll a second time. Preserve the second pass
+		// on navigation, including any synthetic menu action on that frame.
+		l := &a.settingsUI.list.List
+		scrollingSettings := touchUI && a.settingsUI.on && (l.Dragging() || l.Flinging())
+		if a.settingsUI.on {
 			a.settingsClicks(gtx)
 		}
 		a.homeClicks(gtx)
-		a.handleClicks(gtx) // menu items
+		if !scrollingSettings || !a.home || !a.settingsUI.on {
+			a.handleClicks(gtx) // menu items
+		}
 		a.updateTitle()
 		a.homeView(gtx)
 		a.startHomeTour()
@@ -1538,6 +1566,7 @@ func (a *App) layout(gtx C) {
 	a.trackPointer(gtx)
 	paint.Fill(gtx.Ops, canvas.DeskColor)
 	a.canvasArea(gtx)
+	a.studyLinksView(gtx)
 	// A pass-through layer over everything sees where the pointer is
 	// (to reveal corner controls) without taking clicks from anything.
 	pass := pointer.PassOp{}.Push(gtx.Ops)
@@ -1555,6 +1584,8 @@ func (a *App) layout(gtx C) {
 	}
 	a.exportDialog(gtx)
 	a.linkDialog(gtx)
+	a.studyComposerView(gtx)
+	a.recallDialog(gtx)
 	a.palette(gtx)
 }
 
@@ -1606,7 +1637,6 @@ func (a *App) addPageAtEnd() {
 	}
 	i := len(a.doc.Pages)
 	a.hist.Do(a.doc, &document.InsertPage{Index: i, Page: p})
-	stats.Count("page.add")
 	a.cv.ScrollToPage(i)
 	a.notify(fmt.Sprintf("Page %d added", i+1))
 }
@@ -1614,12 +1644,12 @@ func (a *App) addPageAtEnd() {
 // typing reports whether a text field has focus, so single-letter
 // shortcuts must not fire.
 func (a *App) typing(gtx C) bool {
-	return a.cv.Editing() || a.boxUI.typing(gtx) || gtx.Source.Focused(&a.customW) || gtx.Source.Focused(&a.customH) ||
+	return a.cv.Editing() || gtx.Source.Focused(&a.chapters.title) || gtx.Source.Focused(&a.pdfSticky.editor) || a.boxUI.typing(gtx) || gtx.Source.Focused(&a.customW) || gtx.Source.Focused(&a.customH) ||
 		gtx.Source.Focused(&a.penPicker.hex) || gtx.Source.Focused(&a.paperPicker.hex) ||
 		gtx.Source.Focused(&a.fillPicker.hex) || gtx.Source.Focused(&a.homeUI.search) ||
 		gtx.Source.Focused(&a.homeUI.renameEd) || gtx.Source.Focused(&a.homeUI.tagEdit.ed) || gtx.Source.Focused(&a.exportUI.from) ||
 		gtx.Source.Focused(&a.exportUI.to) || gtx.Source.Focused(&a.linkUI.field) ||
-		gtx.Source.Focused(&a.exportUI.header) || gtx.Source.Focused(&a.statsUI.confirmEd) ||
+		gtx.Source.Focused(&a.exportUI.header) ||
 		a.findUI.on && gtx.Source.Focused(&a.findUI.field) || a.paletteUI.on || a.searchingShortcuts(gtx)
 }
 
@@ -1677,7 +1707,7 @@ func (a *App) handleKeys(gtx C) {
 			key.Filter{Name: key.NameDeleteForward},
 		)
 	}
-	for {
+	for !a.homeUI.saving {
 		ev, ok := gtx.Event(filters...)
 		if !ok {
 			return
@@ -1689,7 +1719,6 @@ func (a *App) handleKeys(gtx C) {
 		if touchUI && a.penDockKey(e) {
 			continue
 		}
-		stats.Active(gtx.Now) // shortcuts are use too
 		if debugKeys {
 			fmt.Fprintf(os.Stderr, "key %q mods=%v state=%v tool=%d\n", e.Name, e.Modifiers, e.State, a.cv.Tool)
 		}
@@ -1708,13 +1737,19 @@ func (a *App) handleKeys(gtx C) {
 			a.paletteKey(gtx, e, act)
 			continue
 		}
+		if a.recall.mode != recallOff && !a.home {
+			if e.Name == key.NameEscape {
+				a.exitRecall(gtx)
+			}
+			continue
+		}
 		// The export dialog is modal: Return exports, Esc closes.
 		if a.exportUI.on && !a.home {
 			switch e.Name {
 			case key.NameReturn, key.NameEnter:
 				a.saveExport()
 			case key.NameEscape:
-				a.exportUI.on, a.exportUI.data = false, nil
+				a.cancelExport()
 			}
 			continue
 		}
@@ -1769,8 +1804,6 @@ func (a *App) handleKeys(gtx C) {
 		if a.home { // Home: only app-level shortcuts
 			switch {
 			case a.homeApp(act), a.homeKey(e):
-			case e.Name == key.NameEscape && a.home && a.homePage() == "notebooks" && a.showAccountIntro():
-				a.doneAccountIntro()
 			case e.Name == key.NameEscape && a.homePage() == "notebooks" && a.showSearchIntro():
 				a.doneSearchIntro()
 			case e.Name == key.NameEscape && a.homeUI.noteMenu.path != "":
@@ -1779,10 +1812,6 @@ func (a *App) handleKeys(gtx C) {
 				a.homeUI.tagEdit = tagEdit{}
 			case e.Name == key.NameEscape && a.homeUI.avatarMenu:
 				a.homeUI.avatarMenu = false
-			case e.Name == key.NameEscape && a.boardUI.on:
-				a.boardUI.on = false
-			case e.Name == key.NameEscape && a.statsUI.on:
-				a.closeStatsLayer()
 			case e.Name == key.NameEscape && (a.settingsUI.on || a.homeUI.gallery):
 				a.leavePages()
 			case e.Name == key.NameEscape && a.homeUI.confirmDelete != nil:
@@ -1805,6 +1834,10 @@ func (a *App) handleKeys(gtx C) {
 			}
 			continue
 		}
+		if e.Name == key.NameEscape && a.pdfSticky.show {
+			a.closePDFSticky(gtx)
+			continue
+		}
 		if e.Name == key.NameEscape && a.cv.Editing() {
 			a.cv.FinishText()
 			continue
@@ -1822,10 +1855,8 @@ func (a *App) handleKeys(gtx C) {
 			a.cv.SelectAll()
 		case cmd && e.Name == "C":
 			a.cv.Copy()
-			a.copyMark = clipboard.ChangeCount()
 		case cmd && e.Name == "X":
 			a.cv.Cut()
-			a.copyMark = clipboard.ChangeCount()
 		case cmd && e.Name == "V":
 			a.paste()
 		case e.Name == key.NameEscape && a.cv.Picking():
@@ -1930,9 +1961,9 @@ func (a *App) runAction(gtx C, act action) {
 		a.focusHint.until = time.Time{} // it has been found
 		if a.focus {
 			if k := keyLabel(actFocus); k != "" {
-				a.notify("Focus mode · no badges or pop-ups · press " + k + " or Esc to exit")
+				a.notify("Focus mode · tools hidden · press " + k + " or Esc to exit")
 			} else {
-				a.notify("Focus mode · no badges or pop-ups")
+				a.notify("Focus mode · tools hidden")
 			}
 		}
 	case actHelp:
@@ -2005,34 +2036,9 @@ func logUnmap(w, lo, hi float32) float32 {
 	return float32(math.Log(float64(w/lo)) / math.Log(float64(hi/lo)))
 }
 
-// watchUse counts any click or drag anywhere in the window as
-// use (choosing pens, menus, panels, Home), not only writing on the page.
-// It sees the events on their way to the controls under it and lets them
-// pass on.
-func (a *App) watchUse(gtx C) {
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &a.useTag, Kinds: pointer.Press | pointer.Drag})
-		if !ok {
-			break
-		}
-		if _, ok := ev.(pointer.Event); ok {
-			stats.Active(gtx.Now)
-		}
-	}
-	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
-	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-	event.Op(gtx.Ops, &a.useTag)
-}
-
-// pageChanges frees Home's and Analytics' memory when you leave them, and
+// pageChanges frees Home's memory when you leave, and
 // fills Home in again when you come back.
 func (a *App) pageChanges() {
-	if !a.home && a.statsUI.on { // left Analytics for a notebook directly
-		a.statsUI.on = false
-	}
-	if !a.home && a.boardUI.on {
-		a.boardUI.on = false
-	}
 	if !a.home {
 		a.settingsUI.on = false
 	} else {
@@ -2041,27 +2047,20 @@ func (a *App) pageChanges() {
 	a.onHome.Store(a.home && a.homePage() == "notebooks") // the folder watch looks only then
 	if a.home != a.homeShown {
 		a.homeShown = a.home
-		if a.home && a.homeUI.notes == nil && a.homeUI.sig == 0 {
+		// scanNotes creates the cache before starting its worker. On
+		// tablet a Home save can finish immediately before pageChanges;
+		// don't walk the same library twice while the first scan runs.
+		if a.home && a.homeUI.notes == nil && a.homeUI.sig == 0 && (!touchUI || a.homeUI.cache == nil) {
 			a.scanNotes()
 		} else if !a.home {
 			a.dropHome() // into a notebook
 		}
 	}
+	if !a.showSetup && a.pageLayers.page != nil {
+		a.pageLayers = pageLayerPanel{}
+	}
 	if !a.showSetup && a.presets != nil { // closed Page setup
 		a.presets = nil
 		freeSoon()
-	}
-	if a.boardUI.on != a.boardShown {
-		a.boardShown = a.boardUI.on
-		if !a.boardUI.on {
-			a.boardUI.board, a.boardUI.have = account.Board{}, false // freed; reloaded from the saved copy
-			forgetPlayerPictures()
-		}
-	}
-	if a.statsUI.on != a.statsShown {
-		a.statsShown = a.statsUI.on
-		if !a.statsUI.on {
-			a.dropStats()
-		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -43,7 +44,6 @@ func (a *App) homeView(gtx C) D {
 	h.search.SingleLine = true
 	h.renameEd.SingleLine, h.renameEd.Submit = true, true
 	paint.Fill(gtx.Ops, homeBG)
-	a.refreshHomeStats(time.Now())
 	a.watchFolder(gtx)
 
 	// The open folder's files; while searching, matches from every folder.
@@ -57,7 +57,7 @@ func (a *App) homeView(gtx C) D {
 	}
 
 	// The sidebar; then, beside it, a bar that stays and the rest scrolling.
-	rail := gtx.Constraints.Max.X < gtx.Dp(820)
+	rail := touchUI || gtx.Constraints.Max.X < gtx.Dp(820)
 	side := gtx.Dp(sideW)
 	if rail {
 		side = gtx.Dp(railW)
@@ -88,9 +88,7 @@ func (a *App) homeView(gtx C) D {
 	event.Op(gtx.Ops, &h.pressAt)
 	area.Pop()
 	pass.Pop()
-	if a.homePage() == "notebooks" && a.showAccountIntro() {
-		a.accountIntro(gtx)
-	} else if a.homePage() == "notebooks" && a.showSearchIntro() {
+	if a.homePage() == "notebooks" && a.showSearchIntro() {
 		a.searchIntro(gtx)
 	} else if a.homePage() == "notebooks" && a.showWhatsNew() {
 		a.whatsNewCard(gtx)
@@ -106,7 +104,6 @@ func (a *App) homeShow(gtx C, shown []*noteInfo, query string, rail bool) {
 	if page == "settings" && a.backShift != 0 {
 		// Draw the real notebook list beneath the outgoing page. A swipe
 		// must never activate the newly exposed cards or search controls.
-		a.backdropCache.draw(gtx, !a.cfg.NoPenArt)
 		a.homeMain(gtx.Disabled(), shown, query, rail)
 		drainBlocker(gtx)
 		block(gtx, image.Rectangle{Max: gtx.Constraints.Max}, 0)
@@ -116,9 +113,7 @@ func (a *App) homeShow(gtx C, shown []*noteInfo, query string, rail bool) {
 	}
 	switch page {
 	case "notebooks", "templates", "settings":
-		if touchUI { // the same, kept from frame to frame (backdrop_cache.go)
-			a.backdropCache.draw(gtx, !a.cfg.NoPenArt)
-		} else {
+		if !touchUI {
 			backdrop(gtx, !a.cfg.NoPenArt) // stays put while pages change
 		}
 	}
@@ -135,10 +130,6 @@ func (a *App) homeShow(gtx C, shown []*noteInfo, query string, rail bool) {
 		defer paint.PushOpacity(gtx.Ops, k).Pop()
 	}
 	switch page {
-	case "leaderboard":
-		a.boardView(gtx)
-	case "analytics":
-		a.statsView(gtx)
 	case "settings":
 		a.settingsView(gtx)
 	default:
@@ -168,15 +159,18 @@ func (a *App) homeMain(gtx C, shown []*noteInfo, query string, rail bool) {
 		h.list.Position = layout.Position{} // the tour points at the top part
 	}
 	parts := []layout.Widget{}
-	browse := -1 // the part with the notebooks
-	if rail {    // what doesn't fit on the rail
+	browse := -1          // the part with the notebooks
+	if rail && !touchUI { // what doesn't fit on the former desktop rail
 		parts = append(parts, func(gtx C) D {
-			return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx C) D { return flowGap(gtx, 6, append(a.homeChips(), a.formatSwitch)...) })
+			return layout.Inset{Bottom: 8}.Layout(gtx, a.formatSwitch)
 		})
 	}
 	if gallery {
 		parts = append(parts, a.homeGallery)
 	} else {
+		if touchUI && query == "" && a.homeDir() == filepath.Clean(a.cfg.Dir()) {
+			parts = append(parts, a.homeContinue)
+		}
 		if tags := a.libraryTags(); len(tags) > 0 {
 			parts = append(parts, func(gtx C) D { return a.tagRow(gtx, tags, query) })
 		}
@@ -221,6 +215,9 @@ func (a *App) homeBar(gtx C, query string, gallery bool) D {
 		left = title("Search results", "in all folders")
 	case gallery:
 		left = title("Templates", "click one to start a notebook")
+	}
+	if touchUI {
+		return a.tabletHomeBar(gtx, left, gallery)
 	}
 	var searchSz image.Point
 	search := func(gtx C) D { d := a.searchBox(gtx); searchSz = d.Size; return d }
@@ -407,6 +404,7 @@ func (a *App) flatButton(gtx C, c *widget.Clickable, g glyph, label string, prim
 func (a *App) filledButton(gtx C, c *widget.Clickable, g glyph, label string, fill color.NRGBA) D {
 	primary := fill.A > 0
 	return c.Layout(gtx, func(gtx C) D {
+		semantic.DescriptionOp(label).Add(gtx.Ops)
 		m := op.Record(gtx.Ops)
 		dims := layout.Inset{Top: 8, Bottom: 8, Left: 12, Right: 14}.Layout(gtx, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -493,6 +491,11 @@ func (a *App) noteCard(gtx C, n *noteInfo, w int) D {
 			n.thumb.Add(gtx.Ops)
 			paint.PaintOp{}.Add(gtx.Ops)
 			t.Pop()
+		} else if isStyledHTMLPath(n.path) {
+			size := gtx.Dp(28)
+			p := op.Offset(image.Pt((w-size)/2, (th-size)/2)).Push(gtx.Ops)
+			gPages(gtx, size, cMuted)
+			p.Pop()
 		}
 		cl.Pop()
 		line, lw := blend(withAlpha(cText, 0x20), withAlpha(cText, 0x80), in), float32(gtx.Dp(1))*(1+in)
@@ -584,6 +587,8 @@ func (a *App) noteCard(gtx C, n *noteInfo, w int) D {
 // noteKind names a notebook that isn't a plain dot! one.
 func noteKind(n *noteInfo) string {
 	switch {
+	case isStyledHTMLPath(n.path):
+		return "HTML"
 	case strings.EqualFold(filepath.Ext(n.path), ".pdf"):
 		return "PDF"
 	case n.pdf:

@@ -15,11 +15,11 @@ import (
 )
 
 // The search intro: a card on Home, shown once (the first time a version
-// with the search palette opens, after the tours and the account card),
+// with the search palette opens, after the tours),
 // saying that ⌘P (Ctrl+P elsewhere) finds anything in the app.
 
 func (a *App) showSearchIntro() bool {
-	return !a.cfg.SearchIntroDone && a.cfg.HomeTourDone && keyLabel(actPalette) != "" && !a.showAccountIntro() &&
+	return !a.cfg.SearchIntroDone && a.cfg.HomeTourDone && keyLabel(actPalette) != "" &&
 		!a.tourUI.on && !a.isPane && !a.paletteUI.on && a.homeUI.confirmDelete == nil && a.homeUI.tagEdit.path == ""
 }
 
@@ -90,7 +90,7 @@ func (a *App) searchIntro(gtx C) {
 					}),
 					layout.Rigid(func(gtx C) D {
 						return layout.Inset{Top: 14, Bottom: 8}.Layout(gtx, func(gtx C) D {
-							return a.text(gtx, "Press "+keyLabel(actPalette)+" anywhere, on Home or in a notebook, to find a notebook, a page like Analytics or Leaderboard, any setting, or anything a shortcut does.", cText, 14)
+							return a.text(gtx, "Press "+keyLabel(actPalette)+" anywhere, on Home or in a notebook, to find a notebook, Templates, any setting, or anything a shortcut does.", cText, 14)
 						})
 					}),
 					layout.Rigid(func(gtx C) D {

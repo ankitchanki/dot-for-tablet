@@ -18,7 +18,6 @@ import (
 	"dot/internal/document"
 	"dot/internal/input"
 	"dot/internal/settings"
-	"dot/internal/stats"
 )
 
 // UI_SNAP=/out HOME_LIB=/dir go test ./internal/ui -run HomeFoldersSnapshot
@@ -27,13 +26,10 @@ func TestHomeFoldersSnapshot(t *testing.T) {
 	if dir == "" || lib == "" {
 		t.Skip("UI_SNAP / HOME_LIB not set")
 	}
-	home := t.TempDir() // sample stats, away from the real ones
+	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("AppData", filepath.Join(home, "AppData"))
-	stats.Open(filepath.Join(home, "notes"))
-	stats.Add("pen.Rainbow", 500) // a new badge…
-	stats.RecapMade("2026-11")    // …and a new recap, not yet seen
 	th := material.NewTheme()
 	th.Shaper = canvas.Shaper()
 	doc := document.New()

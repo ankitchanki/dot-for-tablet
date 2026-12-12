@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 
-// Opens a web link in the browser, for dot! (Google sign-in, GitHub, the
+// Opens a web link in the browser, for Dot for Tablet (GitHub, the
 // release page). Called from Go (ui/external_android.go); never throws, so
 // a link that can't be opened can't take the app down with it.
 public final class Links {

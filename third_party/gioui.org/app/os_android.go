@@ -988,6 +988,7 @@ func Java_org_gioui_GioView_onKeyEvent(env *C.JNIEnv, class C.jclass, handle C.j
 func Java_org_gioui_GioView_onTouchEvent(env *C.JNIEnv, class C.jclass, handle C.jlong, action, pointerID, tool C.jint, x, y, scrollX, scrollY C.jfloat, jbtns C.jint, t C.jlong) {
 	w := cgo.Handle(handle).Value().(*window)
 	var kind pointer.Kind
+	penHover := false
 	switch action {
 	case C.AMOTION_EVENT_ACTION_DOWN, C.AMOTION_EVENT_ACTION_POINTER_DOWN:
 		kind = pointer.Press
@@ -999,6 +1000,14 @@ func Java_org_gioui_GioView_onTouchEvent(env *C.JNIEnv, class C.jclass, handle C
 		kind = pointer.Move
 	case C.AMOTION_EVENT_ACTION_SCROLL:
 		kind = pointer.Scroll
+	case C.AMOTION_EVENT_ACTION_HOVER_ENTER, C.AMOTION_EVENT_ACTION_HOVER_MOVE, C.AMOTION_EVENT_ACTION_HOVER_EXIT:
+		if tool != C.AMOTION_EVENT_TOOL_TYPE_STYLUS {
+			return
+		}
+		penHover, kind = true, pointer.Move
+		if action == C.AMOTION_EVENT_ACTION_HOVER_EXIT {
+			kind = pointer.Leave
+		}
 	default:
 		return
 	}
@@ -1020,7 +1029,7 @@ func Java_org_gioui_GioView_onTouchEvent(env *C.JNIEnv, class C.jclass, handle C
 		// dot!: a pen is a pointer that writes, like a mouse with its
 		// button held while it touches; fingers stay touches (they pan).
 		src = pointer.Mouse
-		if kind != pointer.Release && kind != pointer.Cancel {
+		if !penHover && kind != pointer.Release && kind != pointer.Cancel {
 			btns |= pointer.ButtonPrimary
 		}
 	case C.AMOTION_EVENT_TOOL_TYPE_ERASER:
@@ -1039,11 +1048,19 @@ func Java_org_gioui_GioView_onTouchEvent(env *C.JNIEnv, class C.jclass, handle C
 	default:
 		return
 	}
+	id := pointer.ID(pointerID)
+	if penHover {
+		btns = 0
+		// Android may reuse pointer IDs between hovering and touching
+		// devices. Hover must not become a drag in Gio's pressed route.
+		id |= 0x8000
+	}
 	w.processEvent(pointer.Event{
 		Kind:      kind,
 		Source:    src,
+		PenHover:  penHover,
 		Buttons:   btns,
-		PointerID: pointer.ID(pointerID),
+		PointerID: id,
 		Time:      time.Duration(t) * time.Millisecond,
 		Position:  f32.Point{X: float32(x), Y: float32(y)},
 		Scroll:    f32.Pt(float32(scrollX), float32(scrollY)),

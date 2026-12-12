@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"path/filepath"
-	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/semantic"
@@ -17,10 +16,9 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"golang.org/x/exp/shiny/materialdesign/icons"
-
-	"dot/internal/account"
-	"dot/internal/stats"
 )
+
+var homeTemplatesGlyph = iconGlyph(icons.ActionDashboard)
 
 // Home's sidebar holds everything that isn't a notebook: making and
 // opening them, the folders, the other pages and you. It stays put while
@@ -77,7 +75,9 @@ func (a *App) homeSidebar(gtx C, rail bool) D {
 	var top, bottom recorded
 	var topAt, bottomAt map[string]image.Rectangle
 	top = recordWidget(gtx, func(gtx C) (d D) { d, topAt = sideColumn(gtx, a.sideTop(rail)); return })
-	bottom = recordWidget(gtx, func(gtx C) (d D) { d, bottomAt = sideColumn(gtx, a.sideBottom(rail)); return })
+	if !touchUI {
+		bottom = recordWidget(gtx, func(gtx C) (d D) { d, bottomAt = sideColumn(gtx, a.sideBottom(rail)); return })
+	}
 	topH, bottomH := top.dims.Size.Y, bottom.dims.Size.Y
 
 	h.sideList.Axis = layout.Vertical
@@ -126,6 +126,20 @@ func (a *App) sideTop(rail bool) []sidePart {
 	row := func(key string, c *widget.Clickable, g glyph, label string, look sideLook) sidePart {
 		return sidePart{key, func(gtx C) D { return a.sideRow(gtx, c, g, label, rail, look) }}
 	}
+	if touchUI {
+		page := a.homePage()
+		parts := []sidePart{
+			{w: func(gtx C) D { return a.sideBrand(gtx, true) }},
+			row("new", &h.newBtn, gAdd, "New notebook", sideLook{c1: cAccent, c2: cAccent}),
+			vgap(8),
+			row("notebooks", &h.navNotes, gSetup, "Notebooks", sideLook{on: page == "notebooks"}),
+			row("templates", &h.navTemplates, homeTemplatesGlyph, "Templates", sideLook{on: page == "templates"}),
+		}
+		if a.path != "" || !isEmpty(a.doc) {
+			parts = append(parts, row("", &h.backBtn, gUndo, "Back to "+a.baseName(), sideLook{}))
+		}
+		return parts
+	}
 	openLabel := "Open…"
 	if touchUI {
 		openLabel = "Open / Import…"
@@ -144,10 +158,6 @@ func (a *App) sideTop(rail bool) []sidePart {
 		parts = append(parts, row("", &a.closeSide, gClose, "Close this side", sideLook{}))
 	}
 	page := a.homePage()
-	news := sideLook{on: page == "analytics", news: h.news.Badges + h.news.Levels + h.news.Recaps}
-	if h.news.Any() {
-		news.tip = newsText(h.news)
-	}
 	dir := filepath.Clean(a.cfg.Dir())
 	label := shortPath(dir)
 	if len([]rune(label)) > 22 { // long: the folder's name, full path in the tooltip
@@ -155,9 +165,7 @@ func (a *App) sideTop(rail bool) []sidePart {
 	}
 	parts = append(parts, sidePart{w: a.sideLine},
 		row("", &h.navNotes, gSetup, "Notebooks", sideLook{on: page == "notebooks"}),
-		row("templates", &h.navTemplates, iconGlyph(icons.ActionDashboard), "Templates", sideLook{on: page == "templates"}),
-		row("", &h.statsBtn, gAnalytics, "Analytics", news),
-		row("", &h.boardBtn, gTrophy, "Leaderboard", sideLook{on: page == "leaderboard"}),
+		row("templates", &h.navTemplates, homeTemplatesGlyph, "Templates", sideLook{on: page == "templates"}),
 	)
 	if !touchUI {
 		parts = append(parts, row("", &h.navSettings, gSettings, "Settings", sideLook{on: page == "settings"}))
@@ -245,21 +253,12 @@ func (a *App) sideBottom(rail bool) []sidePart {
 		items[1] = sideIcon{&h.navSettings, gSettings, "Settings"}
 	}
 	var parts []sidePart
-	row := func(c *widget.Clickable, g glyph, label string, look sideLook) {
-		parts = append(parts, sidePart{w: func(gtx C) D { return a.sideRow(gtx, c, g, label, rail, look) }})
-	}
 	if rel, ok := newerRelease(); ok {
 		parts = append(parts, sidePart{w: func(gtx C) D {
 			look := sideLook{c1: updateGreen, c2: updateGreen, tip: updateTip(rel)}
 			look.fill, look.bar = updateProgress(gtx)
 			return a.sideRow(gtx, &h.updateBtn, updateGlyph(rel), updateLabel(rel, "Update to "+rel.Version+updateSize(rel)), rail, look)
 		}})
-	}
-	c, g, who := a.accountAction()
-	if _, in := account.Current(); in && a.signCancel == nil {
-		items = append(items, sideIcon{c, g, who})
-	} else {
-		row(c, g, who, sideLook{})
 	}
 	parts = append(parts, sidePart{w: a.sideLine}, sidePart{w: func(gtx C) D { return a.sidePerson(gtx, rail) }})
 	if rail {
@@ -280,7 +279,6 @@ func (a *App) sideBottom(rail bool) []sidePart {
 		return append(rows, parts...)
 	}
 	return append(parts,
-		sidePart{w: a.sideStats},
 		sidePart{"icons", func(gtx C) D { return a.sideIcons(gtx, items) }},
 		vgap(8))
 }
@@ -320,48 +318,6 @@ func (a *App) sideIcons(gtx C, items []sideIcon) D {
 		t.Pop()
 	}
 	return D{Size: image.Pt(gtx.Constraints.Max.X, height)}
-}
-
-// sideStats: today's minutes, the streak and the badges; each opens
-// Analytics.
-func (a *App) sideStats(gtx C) D {
-	h := &a.homeUI
-	stat := func(c *widget.Clickable, g glyph, hue color.NRGBA, value, tip string) layout.FlexChild {
-		return layout.Rigid(func(gtx C) D {
-			d := c.Layout(gtx, func(gtx C) D {
-				return layout.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}.Layout(gtx, func(gtx C) D {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							sz := gtx.Dp(14)
-							g(gtx, sz, hue)
-							return D{Size: image.Pt(sz, sz)}
-						}),
-						layout.Rigid(layout.Spacer{Width: 5}.Layout),
-						layout.Rigid(func(gtx C) D {
-							col := cMuted
-							if c.Hovered() {
-								col = cText
-							}
-							return a.text(gtx, value, col, 12)
-						}),
-					)
-				})
-			})
-			if c.Hovered() {
-				a.tipRight(gtx, tip, image.Pt(0, -gtx.Dp(30)))
-			}
-			return d
-		})
-	}
-	s := h.sum
-	return layout.Inset{Left: 4, Right: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Flex{Spacing: layout.SpaceBetween}.Layout(gtx,
-			stat(&h.chipToday, iconGlyph(icons.DeviceAccessTime), hueViolet, fmtDur(s.Today), "Written today"),
-			stat(&h.chipStreak, iconGlyph(icons.ImageFlashOn), hueOrange, fmt.Sprint(s.Streak), fmt.Sprintf("%d-day streak", s.Streak)),
-			stat(&h.chipBadges, iconGlyph(icons.ActionStars), huePink, fmt.Sprint(h.badges), fmt.Sprintf("%d %s", h.badges, plural2(h.badges, "badge", "badges"))),
-		)
-	})
 }
 
 func (a *App) sideBrand(gtx C, rail bool) D {
@@ -407,7 +363,6 @@ type sideLook struct {
 	icon   color.NRGBA // a coloured icon
 	tip    string      // a tooltip
 	count  string      // a quiet number at the end
-	news   int         // a bright one
 	on     bool        // the page that's showing
 	fill   float32     // with c1: a progress bar, filled this far (0 to 1) from the left; -1 for none
 	bar    bool        // fill is used
@@ -418,6 +373,8 @@ func (a *App) sideRow(gtx C, c *widget.Clickable, g glyph, label string, rail bo
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(32))
 	filled := look.c1.A > 0
 	d := c.Layout(gtx, func(gtx C) D {
+		semantic.DescriptionOp(label).Add(gtx.Ops)
+		semantic.SelectedOp(look.on).Add(gtx.Ops)
 		r := image.Rectangle{Max: size}
 		rad := gtx.Dp(7)
 		shape := clip.UniformRRect(r, rad).Op(gtx.Ops)
@@ -449,30 +406,6 @@ func (a *App) sideRow(gtx C, c *widget.Clickable, g glyph, label string, rail bo
 		g(gtx, isz, iconCol)
 		t.Pop()
 		end := size.X - gtx.Dp(10)
-		if look.news > 0 {
-			n := fmt.Sprint(look.news)
-			if look.news > 9 {
-				n = "9+"
-			}
-			lg := gtx
-			lg.Constraints.Min = image.Point{}
-			m := recordWidget(lg, func(gtx C) D {
-				l := material.Body2(a.th, n)
-				l.Color, l.TextSize, l.Font.Weight = cWhite, unit.Sp(10.5), font.Bold
-				return layout.Inset{Left: 5, Right: 5}.Layout(gtx, l.Layout)
-			})
-			bw := max(m.dims.Size.X, m.dims.Size.Y)
-			at := image.Pt(end-bw, (size.Y-m.dims.Size.Y)/2)
-			if rail {
-				at = image.Pt(size.X-bw, 0)
-			}
-			b := image.Rectangle{Min: at, Max: at.Add(image.Pt(bw, m.dims.Size.Y))}
-			paint.FillShape(gtx.Ops, hueRed, clip.UniformRRect(b, b.Dy()/2).Op(gtx.Ops))
-			t := offset(gtx, at.X+(bw-m.dims.Size.X)/2, at.Y)
-			m.call.Add(gtx.Ops)
-			t.Pop()
-			end = at.X - gtx.Dp(6)
-		}
 		if rail {
 			return D{Size: size}
 		}
@@ -528,31 +461,19 @@ func (a *App) tipRight(gtx C, s string, p image.Point) {
 	a.tooltip(gtx, s, p.Add(image.Pt(d.Size.X/2, 0)))
 }
 
-// sidePerson: your picture with its level ring, the greeting and how far
-// the next level is.
+// sidePerson keeps the local picture beside the greeting.
 func (a *App) sidePerson(gtx C, rail bool) D {
-	lv := a.currentLevel(time.Now())
 	if rail {
-		return layout.Inset{Bottom: 12}.Layout(gtx, func(gtx C) D { return a.homeAvatar(gtx, lv, gtx.Dp(36)) })
+		return layout.Inset{Bottom: 12}.Layout(gtx, func(gtx C) D { return a.homeAvatar(gtx, gtx.Dp(36)) })
 	}
 	return layout.Inset{Top: 2, Bottom: 6, Left: 4}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx C) D { return a.homeAvatar(gtx, lv, gtx.Dp(46)) }),
+			layout.Rigid(func(gtx C) D { return a.homeAvatar(gtx, gtx.Dp(46)) }),
 			layout.Rigid(layout.Spacer{Width: 10}.Layout),
 			layout.Flexed(1, func(gtx C) D {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx C) D {
-						l := material.Body2(a.th, greeting()+".")
-						l.Font.Weight, l.Color, l.TextSize, l.MaxLines = font.SemiBold, cText, unit.Sp(13), 1
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx C) D {
-						return a.text(gtx, fmt.Sprintf("Level %d · %s", lv.level, stats.LevelName(lv.level)), cMuted, 11.5)
-					}),
-					layout.Rigid(func(gtx C) D {
-						return a.text(gtx, fmt.Sprintf("%s XP to Level %d", stats.Commas(lv.span-lv.into), lv.level+1), cMuted, 11.5)
-					}),
-				)
+				l := material.Body2(a.th, greeting()+".")
+				l.Font.Weight, l.Color, l.TextSize, l.MaxLines = font.SemiBold, cText, unit.Sp(13), 1
+				return l.Layout(gtx)
 			}),
 		)
 	})

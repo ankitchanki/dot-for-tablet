@@ -32,12 +32,15 @@ const maxNotePages = 300
 // A nil callback lets the existing notebook/PDF handler take the same stream.
 func (a *App) importTextNote(r io.Reader, name, dir, format string) func() {
 	ext := strings.ToLower(filepath.Ext(name))
+	if isStyledHTMLPath(name) {
+		return a.importStyledHTML(r, name, dir)
+	}
 	switch ext {
-	case ".md", ".markdown", ".htm", ".html":
+	case ".md", ".markdown", ".txt":
 	default:
 		return nil
 	}
-	d, err := readTextNote(r, ext == ".md" || ext == ".markdown")
+	d, err := parseTextNote(r, ext == ".md" || ext == ".markdown", ext == ".txt")
 	if err != nil {
 		return func() { a.notify("Couldn't import: " + err.Error()) }
 	}
@@ -45,23 +48,56 @@ func (a *App) importTextNote(r io.Reader, name, dir, format string) func() {
 	if err != nil {
 		return func() { a.notify("Couldn't save imported notebook: " + err.Error()) }
 	}
+
 	return func() {
-		a.cv.FinishText()
-		if a.doc.Dirty {
-			if a.saving[filepath.Clean(a.path)] || a.path == "" && len(a.saving) > 0 {
-				a.notify("Imported to Home. Finish saving this notebook first.")
-				return
-			}
-			a.saveNow(a.savePath())
-			if a.doc.Dirty {
-				a.notify("Imported to Home. Current notebook couldn't be saved.")
-				return
-			}
-		}
-		a.setDocument(d, path)
-		a.home = false
-		a.notify("Imported " + filepath.Base(path))
+		a.switchToImport(func() {
+			a.setDocument(d, path)
+			a.home = false
+		})
 	}
+}
+
+// A shared file can arrive while a notebook is being edited. Never encode
+// the old notebook on the frame loop, or replace it after a failed/stale save.
+func (a *App) switchToImport(show func()) {
+	switchNow := func() {
+		a.settingsUI.over, a.penDock.guide = false, false
+		show()
+	}
+	if a.homeUI.saving || a.loading != "" {
+		a.notify("Finish the current operation before switching files.")
+		return
+	}
+	a.cv.FinishText()
+	if !a.doc.Dirty {
+		switchNow()
+		return
+	}
+	if a.saving[filepath.Clean(a.path)] || a.path == "" && len(a.saving) > 0 {
+		a.notify("Finish saving this notebook before switching files.")
+		return
+	}
+	doc, path := a.doc, a.savePath()
+	snap, save := doc.Snapshot(), reserveNotebookSave(path)
+	a.loading = "shared document"
+	a.async(func() func() {
+		err := save(snap)
+		return func() {
+			a.loading = ""
+			if a.doc != doc || err == errSaveSuperseded || (!doc.Dirty && doc.Edits != snap.Edits) {
+				return
+			}
+			a.savedUpTo(path, err, "", snap.Edits)
+			if err != nil {
+				return
+			}
+			if doc.Dirty {
+				a.notify("Notebook changed while saving. Try opening the file again.")
+				return
+			}
+			switchNow()
+		}
+	})
 }
 
 // Import creates a new notebook, never an alias to the provider's source.
@@ -74,20 +110,7 @@ func saveTextNote(d *document.Document, dir, name, format string) (string, error
 	if err != nil {
 		return "", err
 	}
-	name = filepath.Base(name)
-	stem := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '\\' || unicode.In(r, unicode.Cf) {
-			return '_'
-		}
-		return r
-	}, strings.TrimSuffix(name, filepath.Ext(name)))
-	stem = strings.Trim(stem, ". ")
-	if len(stem) > 180 {
-		stem = strings.ToValidUTF8(stem[:180], "")
-	}
-	if stem == "" {
-		stem = "Imported notes"
-	}
+	stem := safeImportStem(name)
 	for i := 1; i <= 999; i++ {
 		label := stem
 		if i > 1 {
@@ -111,6 +134,24 @@ func saveTextNote(d *document.Document, dir, name, format string) (string, error
 	return "", errors.New("too many notebooks with that name")
 }
 
+func safeImportStem(name string) string {
+	name = filepath.Base(name)
+	stem := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\\' || unicode.In(r, unicode.Cf) {
+			return '_'
+		}
+		return r
+	}, strings.TrimSuffix(name, filepath.Ext(name)))
+	stem = strings.Trim(stem, ". ")
+	if len(stem) > 180 {
+		stem = strings.ToValidUTF8(stem[:180], "")
+	}
+	if stem == "" {
+		stem = "Imported notes"
+	}
+	return stem
+}
+
 type noteBlock struct {
 	body    string
 	heading int
@@ -118,6 +159,10 @@ type noteBlock struct {
 }
 
 func readTextNote(r io.Reader, md bool) (*document.Document, error) {
+	return parseTextNote(r, md, false)
+}
+
+func parseTextNote(r io.Reader, md, plain bool) (*document.Document, error) {
 	src, err := io.ReadAll(io.LimitReader(r, maxNoteBytes+1))
 	if err != nil {
 		return nil, err
@@ -128,9 +173,16 @@ func readTextNote(r io.Reader, md bool) (*document.Document, error) {
 	src = bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
 	bad := func(r rune) bool { return r < 32 && r != '\n' && r != '\r' && r != '\t' || r == 0xfffe || r == 0xffff }
 	if !utf8.Valid(src) || bytes.IndexFunc(src, bad) >= 0 || bytes.HasPrefix(src, []byte("%PDF-")) {
-		return nil, errors.New("choose a UTF-8 Markdown or HTML file")
+		return nil, errors.New("choose UTF-8 text, Markdown or HTML")
 	}
 	src = bytes.ReplaceAll(bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
+	if plain {
+		if len(bytes.TrimSpace(src)) == 0 {
+			return nil, errors.New("no readable text found")
+		}
+		// Don't treat '<' or Markdown punctuation in a TXT file as markup.
+		return paginateText([]noteBlock{{body: string(src)}})
+	}
 	if md {
 		var out bytes.Buffer
 		m := goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough))

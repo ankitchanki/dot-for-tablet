@@ -38,6 +38,7 @@ type windowBack struct {
 func (b *windowBack) attach(e app.ViewEvent) {
 	v, _ := e.(app.AndroidViewEvent)
 	b.view, b.route = v.View, backSystem
+	captureTabletDebugDevice(v.View)
 	nativeBack.Lock()
 	nativeBack.reset()
 	nativeBack.wake = nil
@@ -47,6 +48,12 @@ func (b *windowBack) attach(e app.ViewEvent) {
 func (b *windowBack) frame(a *App) {
 	nativeBack.Lock()
 	g := nativeBack.backGesture
+	if g.commit {
+		// A cross-document history can still have another entry after Back.
+		// Consume this committed callback once, even if the route enum did
+		// not change and the same Android binding stays active.
+		nativeBack.commit, nativeBack.progress = false, 0
+	}
 	nativeBack.Unlock()
 	g.apply(a, b.route)
 }

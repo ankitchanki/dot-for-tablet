@@ -10,13 +10,13 @@ import (
 	"git.wow.st/gmp/jni"
 )
 
-// openOnAndroid opens a web link in the browser, through app.dot.Links (in
+// openExternal opens a web link in the browser, through app.dot.Links (in
 // the app's java/ folder), which catches anything Android throws. Files and
 // folders have no such place to open on Android, so those are left alone.
 // Nothing here may take the app down: a failure is logged, not a crash.
-func openOnAndroid(target string) bool {
+func openExternal(target string) {
 	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
-		return true
+		return
 	}
 	go func() {
 		defer func() {
@@ -40,5 +40,4 @@ func openOnAndroid(target string) bool {
 			log.Printf("open %s: %v", target, err)
 		}
 	}()
-	return true
 }

@@ -34,13 +34,15 @@ func TestMarks(t *testing.T) {
 	if !m.Pinned || !slices.Equal(m.Tags, []string{"exam", "unit-2"}) {
 		t.Fatalf("got %+v", m)
 	}
-	if !Of("/n/a.dott").empty() {
-		t.Error("the old path kept its mark")
+	old := Of("/n/a.dott")
+	if old.Pinned || len(old.Tags) > 0 || old.View != (PDFView{}) ||
+		!slices.Equal(StudyMoveCandidates("/n/a.dott"), []string{"/n/b.dott"}) {
+		t.Fatalf("old path kept user marks or lost its move hint: %+v", old)
 	}
 	ok(RemoveTag("/n/b.dott", "EXAM"))
 	ok(RemoveTag("/n/b.dott", "unit-2"))
 	ok(Pin("/n/b.dott", false))
-	if len(all) != 0 {
+	if _, found := all["/n/b.dott"]; len(all) != 1 || found {
 		t.Errorf("empty marks kept: %v", all)
 	}
 	ok(AddTags("/n/c.dott", "a b c d e f g h i j k"))

@@ -46,7 +46,7 @@ func (a *App) followPointer() {
 func (a *App) homeBusy() bool {
 	h := &a.homeUI
 	return a.homePage() != "notebooks" || a.showHelp || h.noteMenu.path != "" || h.tagEdit.path != "" ||
-		h.confirmDelete != nil || h.renaming != nil || h.avatarMenu || a.showAccountIntro() ||
+		h.confirmDelete != nil || h.renaming != nil || h.avatarMenu ||
 		a.homePage() == "notebooks" && a.showSearchIntro()
 }
 
@@ -87,17 +87,13 @@ func (a *App) homeAction(act action) bool {
 		h.navNotes.Click()
 	case actGoTemplates:
 		h.navTemplates.Click()
-	case actGoAnalytics:
-		h.statsBtn.Click()
-	case actGoBoard:
-		h.boardBtn.Click()
 	case actSort:
 		a.sortNotes(!h.byName)
 	case actFolderUp:
 		if a.homePage() == "notebooks" && a.homeDir() != filepath.Clean(a.cfg.Dir()) {
 			a.openFolder(filepath.Dir(a.homeDir()))
 		}
-	case actNoteOpen, actNoteWindow, actNotePin, actNoteTags, actNoteRename, actNoteCopy, actNoteReveal, actNoteTrash:
+	case actNoteOpen, actNoteWindow, actNotePin, actNoteTags, actNoteRename, actNoteCopy, actNoteTrash:
 		if a.homeBusy() {
 			return true
 		}
@@ -133,8 +129,6 @@ func (a *App) noteAction(act action, n *noteInfo) {
 		n.renameBtn.Click()
 	case actNoteCopy:
 		a.duplicateNote(n)
-	case actNoteReveal:
-		revealFile(n.path)
 	case actNoteTrash:
 		n.deleteBtn.Click()
 	}

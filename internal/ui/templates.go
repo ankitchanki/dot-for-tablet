@@ -17,7 +17,6 @@ import (
 	"dot/internal/document"
 	"dot/internal/export"
 	"dot/internal/ink"
-	"dot/internal/stats"
 )
 
 // Templates start a new notebook from Home. Their lines, boxes and
@@ -321,7 +320,6 @@ func (a *App) templateClicks(gtx C) {
 				a.saveNow(a.savePath())
 			}
 			a.setDocument(t.build(), "")
-			stats.Count("notebook.new")
 			a.home = false
 			a.notify("New " + t.name + " notebook")
 		}

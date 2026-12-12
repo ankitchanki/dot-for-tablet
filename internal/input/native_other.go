@@ -1,4 +1,4 @@
-//go:build !windows && !(darwin && cgo) && !android
+//go:build !android
 
 package input
 

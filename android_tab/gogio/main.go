@@ -21,27 +21,24 @@ import (
 )
 
 var (
-	target        = flag.String("target", "", "specify target (ios, tvos, android, js).\n")
+	target        = flag.String("target", "", "specify target (android)")
 	archNames     = flag.String("arch", "", "specify architecture(s) to include (arm, arm64, amd64).")
 	minsdk        = flag.Int("minsdk", 0, "specify the minimum supported operating system level")
 	targetsdk     = flag.Int("targetsdk", 0, "specify the target supported operating system level for Android")
 	buildMode     = flag.String("buildmode", "exe", "specify buildmode (archive, exe)")
-	destPath      = flag.String("o", "", "output file or directory.\nFor -target ios or tvos, use the .app suffix to target simulators.")
+	destPath      = flag.String("o", "", "output file or directory.")
 	appID         = flag.String("appid", "", "app identifier (for -buildmode=exe)")
 	name          = flag.String("name", "", "app name (for -buildmode=exe)")
-	version       = flag.String("version", "1.0.0.1", "semver app version (for -buildmode=exe) on the form major.minor.patch.versioncode. The versioncode is the build number on Android, iOS and macOS, and is not part of their version strings.")
+	version       = flag.String("version", "1.0.0.1", "semver app version (for -buildmode=exe) on the form major.minor.patch.versioncode. The versioncode is the build number on Android, and is not part of their version strings.")
 	printCommands = flag.Bool("x", false, "print the commands")
 	keepWorkdir   = flag.Bool("work", false, "print the name of the temporary work directory and do not delete it when exiting.")
 	linkMode      = flag.String("linkmode", "", "set the -linkmode flag of the go tool")
 	extraLdflags  = flag.String("ldflags", "", "extra flags to the Go linker")
 	extraTags     = flag.String("tags", "", "extra tags to the Go tool")
 	adaptiveRes   = flag.String("adaptive-res", "", "Android resource directory for the adaptive launcher icon")
-	iconPath      = flag.String("icon", "", "specify an icon for iOS and Android")
-	signKey       = flag.String("signkey", "", "specify the path of the keystore (Android) or provisioning profile (macOS or iOS) for signing")
+	iconPath      = flag.String("icon", "", "specify an Android launcher icon")
+	signKey       = flag.String("signkey", "", "specify the path of the Android keystore for signing")
 	signPass      = flag.String("signpass", "", "specify the password to decrypt the signkey.")
-	notaryID      = flag.String("notaryid", "", "specify the apple id to use for notarization.")
-	notaryPass    = flag.String("notarypass", "", "specify app-specific password of the Apple ID to be used for notarization.")
-	notaryTeamID  = flag.String("notaryteamid", "", "specify the team id to use for notarization.")
 	schemes       = flag.String("schemes", "", "specify a list of comma separated URL schemes that the program accepts")
 	pkgQueries    = flag.String("queries", "", "specify a list of comma separated package names used to query other apps on Android.")
 )
@@ -49,6 +46,7 @@ var (
 func main() {
 	flag.Usage = func() {
 		fmt.Fprint(os.Stderr, mainUsage)
+		flag.PrintDefaults()
 	}
 	flag.Parse()
 	if err := flagValidate(); err != nil {
@@ -75,9 +73,7 @@ func flagValidate() error {
 	if *target == "" {
 		return errors.New("please specify -target")
 	}
-	switch *target {
-	case "ios", "tvos", "android", "js", "windows", "macos":
-	default:
+	if *target != "android" {
 		return fmt.Errorf("invalid -target %s", *target)
 	}
 	switch *buildMode {
@@ -98,20 +94,7 @@ func build(bi *buildInfo) error {
 	} else {
 		defer os.RemoveAll(tmpDir)
 	}
-	switch *target {
-	case "js":
-		return buildJS(bi)
-	case "ios", "tvos":
-		return buildIOS(tmpDir, *target, bi)
-	case "android":
-		return buildAndroid(tmpDir, bi)
-	case "windows":
-		return buildWindows(tmpDir, bi)
-	case "macos":
-		return buildMac(tmpDir, bi)
-	default:
-		panic("unreachable")
-	}
+	return buildAndroid(tmpDir, bi)
 }
 
 func runCmdRaw(cmd *exec.Cmd) ([]byte, error) {
@@ -153,29 +136,24 @@ func copyFile(dst, src string) (err error) {
 }
 
 type arch struct {
-	iosArch   string
 	jniArch   string
 	clangArch string
 }
 
 var allArchs = map[string]arch{
 	"arm": {
-		iosArch:   "armv7",
 		jniArch:   "armeabi-v7a",
 		clangArch: "armv7a-linux-androideabi",
 	},
 	"arm64": {
-		iosArch:   "arm64",
 		jniArch:   "arm64-v8a",
 		clangArch: "aarch64-linux-android",
 	},
 	"386": {
-		iosArch:   "i386",
 		jniArch:   "x86",
 		clangArch: "i686-linux-android",
 	},
 	"amd64": {
-		iosArch:   "x86_64",
 		jniArch:   "x86_64",
 		clangArch: "x86_64-linux-android",
 	},

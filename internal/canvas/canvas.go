@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,7 +27,6 @@ import (
 	"dot/internal/document"
 	"dot/internal/ink"
 	"dot/internal/input"
-	"dot/internal/stats"
 )
 
 type Tool int
@@ -143,10 +143,11 @@ type Canvas struct {
 	HighlighterWidth float32
 	// HighlightSnap straightens highlights drawn along a line and fits
 	// them to the words under them.
-	HighlightSnap bool
-	EraserRadius  float32
-	EraserMode    EraserMode
-	ShapeKind     ink.Shape
+	HighlightSnap     bool
+	HighlightHoldMode int // 0 inherits SnapShapes, 1 disables hold, 2 enables hold
+	EraserRadius      float32
+	EraserMode        EraserMode
+	ShapeKind         ink.Shape
 	// LineStyle is the pen/shape pattern: "", "dash", "dot", "dashdot".
 	LineStyle string
 	// FillColor fills new shapes and is what the Fill tool pours;
@@ -186,12 +187,10 @@ type Canvas struct {
 	addCenter      f32.Point // screen px of the + under the last page
 	addRadius      float32   // 0 while it is off screen
 
-	// SharedWindow is set when another canvas shares the window (split
-	// view): trackpad pinches then go to whichever is under the pointer.
-	SharedWindow bool
-
 	// Zoom is dp per pt; 1 shows an A4 page 595dp wide.
 	Zoom float32
+
+	reader *pdfReader
 
 	view     image.Point
 	scale    float32   // px per pt this frame
@@ -214,15 +213,16 @@ type Canvas struct {
 	pointer  f32.Point // screen px, before the zoom window remaps it
 
 	// pen
-	liveAt    f32.Point // page pt: the newest sample, not yet in the preview
-	liveStale bool
-	typed     int           // the text box's length last frame (typing counts as use)
-	inkT      time.Duration // time of the newest sample in the stroke
-	engine    ink.Engine
-	live      *document.Stroke
-	lastMove  time.Time
-	moveAt    f32.Point
-	snapped   bool
+	liveAt             f32.Point // page pt: the newest sample, not yet in the preview
+	liveStale          bool
+	inkPreviewID       pointer.ID
+	inkPreviewEligible bool
+	inkT               time.Duration // time of the newest sample in the stroke
+	engine             ink.Engine
+	live               *document.Stroke
+	lastMove           time.Time
+	moveAt             f32.Point
+	snapped            bool
 
 	// eraser
 	erased document.Batch
@@ -263,11 +263,17 @@ type Canvas struct {
 	badges   []badge           // link badges drawn this frame, for clicks
 	// OnOpenLink opens a web link (page links are followed here).
 	OnOpenLink func(link string)
-	clipboard  []document.Item
+	// OnStylusStroke receives normalized screen endpoints only after accepted hardware ink.
+	OnStylusStroke   func(from, to float32, at time.Time)
+	stylusStrokeReal bool
+	clipboard        []document.Item
 
-	caches map[*document.Page]*pageCache
-	frame  uint64
-	shared uint64 // sharedFrame at the start of this frame
+	stickyCache map[*document.Page]pdfStickyCache
+	studyMarks  map[*document.Page]studyMarkCache
+	studyFocus  studyFocus
+	caches      map[*document.Page]*pageCache
+	frame       uint64
+	shared      uint64 // sharedFrame at the start of this frame
 
 	// Keep touch data local so closing a tablet canvas can free its document.
 	fingers *touchState
@@ -278,14 +284,23 @@ type Canvas struct {
 	zoomTarget float32
 	zoomAnchor f32.Point
 	zooming    bool
+	zoomLeft   time.Duration // remaining time on a tablet toolbar zoom
 	panTarget  float32
 	scrolling  bool
+	flickLeft  time.Duration // remaining time on a decelerating tablet flick
 
 	// PDF render generations already applied to this canvas's pages.
 	pdfSeen map[pdfKey]int
+	pdfWarm *pdfWarmup // protected by pdfs, cancelled on Home/document switch
 
 	// Laser pointer strokes (never saved; they fade out).
 	lasers []laserStroke
+}
+
+// InputActive reports a contact-driven gesture, not a running fling
+// or redraw. Window chrome can wait for ink, erase or pinch to finish.
+func (c *Canvas) InputActive() bool {
+	return c.gesture != gNone || c.fingers != nil && (c.fingers.penDown || len(c.fingers.order) != 0)
 }
 
 type laserStroke struct {
@@ -338,19 +353,30 @@ func New(doc *document.Document, hist *document.History, in *input.Provider, th 
 		skip:             map[document.Item]bool{},
 		grown:            map[*document.Page]uint64{},
 	}
+	c.initPDFReader()
 	c.editor.Submit = false
 	return c
 }
 
 // SetDocument swaps in a freshly loaded or new document.
 func (c *Canvas) SetDocument(d *document.Document) {
+	if tabletScroll {
+		c.DropCaches()
+	}
 	c.Doc = d
+	c.initPDFReader()
 	c.live, c.erased, c.gesture, c.sel, c.editing, c.crop = nil, nil, gNone, nil, nil, nil
 	c.pan = f32.Point{}
 	if touchUI {
 		c.zooming, c.scrolling = false, false
 	}
+	if tabletScroll && c.fingers != nil {
+		c.fingers.clearTouches()
+	}
 	clear(c.caches)
+	clear(c.stickyCache)
+	clear(c.studyMarks)
+	c.studyFocus = studyFocus{}
 	clear(c.skip)
 	clear(c.grown)
 	if len(d.Pages) > 0 && d.Pages[0].Infinite { // open an unlimited canvas on its content
@@ -372,7 +398,11 @@ func (c *Canvas) Current() int { return max(0, min(c.current, len(c.Doc.Pages)-1
 
 // clampPanY keeps vertical scrolling within the document.
 func (c *Canvas) clampPanY(y, margin, vh float32) float32 {
-	return max(-margin, min(max(0, c.contentH*c.scale+2*margin-vh*0.5), y))
+	lo := -margin
+	if c.reader != nil {
+		lo = min(lo, 2*margin-c.reader.top) // leave room for stacked tablet controls
+	}
+	return max(lo, min(max(0, c.contentH*c.scale+2*margin-vh*0.5), y))
 }
 
 // ScrollToPage glides to page i. The target is clamped to where the view
@@ -387,7 +417,7 @@ func (c *Canvas) ScrollToPage(i int) {
 	if c.Zoom > 0 {
 		margin = marginDp * c.scale / c.Zoom
 	}
-	c.panTarget, c.scrolling = c.clampPanY(c.tops[i]*c.scale, margin, float32(c.view.Y)), true
+	c.scrollTo(c.clampPanY(c.tops[i]*c.scale, margin, float32(c.view.Y)))
 }
 
 func (c *Canvas) center() f32.Point { return f32.Pt(float32(c.view.X)/2, float32(c.view.Y)/2) }
@@ -397,12 +427,24 @@ func (c *Canvas) ZoomBy(f float32) {
 	base := c.Zoom
 	if c.zooming {
 		base = c.zoomTarget
+		// Repeated taps stack, but a reversal must not keep travelling
+		// the wrong way toward an old target.
+		if tabletScroll && (base*f-c.Zoom)*(f-1) <= 0 {
+			base = c.Zoom
+		}
 	}
 	c.animateZoom(base*f, c.center())
 }
 
+const tabletZoomTime = 210 * time.Millisecond
+
 func (c *Canvas) animateZoom(z float32, at f32.Point) {
-	c.zoomTarget, c.zoomAnchor, c.zooming = max(minZoom, min(maxZoom, z)), at, true
+	c.zoomTarget, c.zoomAnchor, c.zooming = max(c.minimumZoom(), min(maxZoom, z)), at, true
+	if tabletScroll {
+		// Don't let a fling pull the document out from under the zoom anchor.
+		c.scrolling, c.flickLeft = false, 0
+		c.zoomLeft, c.zooming = tabletZoomTime, c.Zoom != c.zoomTarget
+	}
 }
 
 // fitZoom is the zoom at which the widest page fills the view width.
@@ -417,16 +459,33 @@ func (c *Canvas) fitZoom() float32 {
 // FitWidth smoothly zooms so the widest page fills the view width.
 func (c *Canvas) FitWidth() { c.animateZoom(c.fitZoom(), c.center()) }
 
+func (c *Canvas) scrollTo(y float32) {
+	// A page jump or text search supersedes any active finger fling.
+	c.panTarget, c.scrolling, c.flickLeft = y, true, 0
+}
+
+const scrollDecay = 0.07 // seconds for ordinary smooth scroll and zoom
+
 // animate advances zoom/scroll animations with frame-rate independent
-// easing (~70 ms time constant), so they feel the same at 60 or 120 Hz.
+// easing, so they feel the same at 60 or 120 Hz.
 func (c *Canvas) animate(gtx layout.Context) {
 	dt := c.now.Sub(c.lastFrame)
 	c.lastFrame = c.now
 	if dt <= 0 || dt > 100*time.Millisecond {
 		dt = 16 * time.Millisecond
 	}
-	k := float32(1 - math.Exp(-dt.Seconds()/0.07))
-	if c.zooming {
+	k := float32(1 - math.Exp(-dt.Seconds()/scrollDecay))
+	if tabletScroll && c.zooming {
+		// Ease out cubically in wall time. Same launch speed as the old
+		// 70 ms decay, but no long tail or visible snap at a % threshold.
+		if c.zoomLeft == tabletZoomTime {
+			dt = min(dt, time.Second/60) // exclude idle time before the tap
+		}
+		left := max(0, c.zoomLeft-dt)
+		r := float32(left) / float32(c.zoomLeft)
+		c.zoomLeft, c.zooming = left, left > 0
+		c.zoomTo(c.zoomAnchor, c.zoomTarget+(c.Zoom-c.zoomTarget)*r*r*r)
+	} else if c.zooming {
 		z := c.Zoom + (c.zoomTarget-c.Zoom)*k
 		if math.Abs(float64(c.zoomTarget-z)) < 0.002*float64(c.zoomTarget) {
 			z, c.zooming = c.zoomTarget, false
@@ -439,33 +498,20 @@ func (c *Canvas) animate(gtx layout.Context) {
 			// Clamping only the position leaves the target unreachable.
 			c.panTarget = c.clampPanY(c.panTarget, marginDp*gtx.Metric.PxPerDp, float32(c.view.Y))
 		}
+		if tabletScroll && c.flickLeft > 0 {
+			// With constant deceleration the remaining distance scales
+			// with the square of the remaining time. No per-frame friction.
+			left := max(0, c.flickLeft-dt)
+			r := float32(left) / float32(c.flickLeft)
+			k, c.flickLeft = 1-r*r, left
+		}
 		before := c.pan.Y
 		c.pan.Y += (c.panTarget - c.pan.Y) * k
-		// Done when there, or when no longer moving (belt and braces
-		// against any target the clamp keeps out of reach).
-		if math.Abs(float64(c.panTarget-c.pan.Y)) < 0.5 || math.Abs(float64(c.pan.Y-before)) < 0.05 {
-			c.pan.Y, c.scrolling = c.panTarget, false
-		}
-	}
-	// Trackpad pinch and two-finger double tap (smart zoom). They come
-	// from the window, not the pointer: when two canvases share a window
-	// (split view), only the one under the pointer takes them.
-	if !c.SharedWindow || c.hovering {
-		z, smart := c.Input.TakeGestures()
-		at := c.center()
-		if c.hovering {
-			at = c.hover
-		}
-		if z != 1 {
-			c.zooming = false
-			c.zoomAt(at, z)
-		}
-		if smart > 0 {
-			if fit := c.fitZoom(); c.Zoom > fit*1.15 || c.Zoom < fit*0.85 {
-				c.animateZoom(fit, at)
-			} else {
-				c.animateZoom(fit*2, at)
-			}
+		// A timed flick always terminates. A closely spaced frame can
+		// advance less than 0.05px; don't mistake it for a stuck target.
+		stuck := c.flickLeft == 0 && math.Abs(float64(c.pan.Y-before)) < 0.05
+		if math.Abs(float64(c.panTarget-c.pan.Y)) < 0.5 || stuck {
+			c.pan.Y, c.scrolling, c.flickLeft = c.panTarget, false, 0
 		}
 	}
 	if c.zooming || c.scrolling {
@@ -484,8 +530,13 @@ func (c *Canvas) syncPage(p *document.Page) *pageCache {
 	}
 	pc.lastUsed = c.frame
 	lod := lodFor(c.scale)
-	if pc.valid && pc.version == p.Version && pc.lod == lod {
-		return pc
+	if pc.valid && pc.version == p.Version {
+		// Reuse the recorded ink during zoom. Finger jitter across a
+		// detail boundary must not rebuild every stroke on every frame.
+		if pc.lod == lod || tabletScroll && p.Background.Type == "pdf" &&
+			(c.zooming || c.fingers != nil && c.fingers.pinching) {
+			return pc
+		}
 	}
 	// The visible items, in drawing order: highlighter ink first, under
 	// the rest. On a PDF page it goes in with the paper, below the PDF's
@@ -645,14 +696,21 @@ func (c *Canvas) updateTransform(gtx layout.Context) {
 }
 
 func (c *Canvas) zoomAt(at f32.Point, f float32) {
+	c.zoomTo(at, max(c.minimumZoom(), min(maxZoom, c.Zoom*f)))
+}
+
+func (c *Canvas) zoomTo(at f32.Point, z float32) {
+	if c.reader != nil && c.Zoom != z {
+		c.reader.manual = true
+	}
 	if c.scale == 0 {
-		c.Zoom = max(minZoom, min(maxZoom, c.Zoom*f))
+		c.Zoom = z
 		return
 	}
 	d := c.toDoc(at)
 	pxPerDp := c.scale / c.Zoom
 	margin := marginDp * pxPerDp
-	c.Zoom = max(minZoom, min(maxZoom, c.Zoom*f))
+	c.Zoom = z
 	s := c.Zoom * pxPerDp
 	c.pan.X = (float32(c.view.X)-c.contentW*s)/2 - (at.X - d.X*s)
 	c.pan.Y = margin*2 - (at.Y - d.Y*s)
@@ -672,6 +730,26 @@ func (c *Canvas) pageIndex(p *document.Page) int {
 
 func (c *Canvas) pageOrigin(i int) f32.Point {
 	return f32.Pt((c.contentW-c.Doc.Pages[i].Width)/2, c.tops[i])
+}
+
+// pageBand locates the vertical viewport in document space. The stack is
+// monotonic because every page has positive height and a fixed inter-page
+// gap. At an exact boundary include the page, as the draw clip does.
+func (c *Canvas) pageBand(top, bottom float32) (int, int) {
+	pages := c.Doc.Pages
+	first := sort.Search(len(pages), func(i int) bool { return c.tops[i]+pages[i].Height >= top })
+	end := sort.Search(len(pages), func(i int) bool { return c.tops[i] > bottom })
+	return first, max(first, end)
+}
+
+func (c *Canvas) nearestPage(mid float32) int {
+	pages := c.Doc.Pages
+	center := func(i int) float32 { return c.tops[i] + pages[i].Height/2 }
+	next := sort.Search(len(pages), func(i int) bool { return center(i) >= mid })
+	if next > 0 && (next == len(pages) || mid-center(next-1) <= center(next)-mid) {
+		return next - 1
+	}
+	return next
 }
 
 // pageAt finds the page under a screen point and returns the point in
@@ -709,6 +787,7 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	c.now = gtx.Now
 	c.view = gtx.Constraints.Max
 	c.layoutPages()
+	c.placePDF(gtx)
 	c.updateTransform(gtx)
 	c.animate(gtx)
 	c.updateTransform(gtx)
@@ -726,7 +805,8 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	defer clip.Rect{Max: c.view}.Push(gtx.Ops).Pop()
 	paint.Fill(gtx.Ops, DeskColor)
 
-	var visible []*document.Page
+	var small [8]*document.Page
+	visible := small[:0]
 	defer func() {
 		// A render completion wakes us once, but this frame already
 		// replayed the old background. Repaint once, even when idle.
@@ -735,11 +815,23 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 		}
 	}()
 	mid := c.toDoc(f32.Pt(0, float32(c.view.Y)/2)).Y
+	first, end := 0, len(c.Doc.Pages)
+	findNearest := tabletScroll && c.scale > 0 && end > 0
+	if findNearest {
+		c.current = c.nearestPage(mid)
+		first, end = c.pageBand(-c.off.Y/c.scale, (float32(c.view.Y)-c.off.Y)/c.scale)
+		// Allow one neighbour on either side for transform rounding;
+		// the same screen-space checks still decide what gets painted.
+		first, end = max(0, first-1), min(len(c.Doc.Pages), end+1)
+	}
 	bestDist := float32(math.MaxFloat32)
-	for i, p := range c.Doc.Pages {
+	for i := first; i < end; i++ {
+		p := c.Doc.Pages[i]
 		o := c.pageOrigin(i)
-		if dist := float32(math.Abs(float64(o.Y + p.Height/2 - mid))); dist < bestDist {
-			bestDist, c.current = dist, i
+		if !findNearest {
+			if dist := float32(math.Abs(float64(o.Y + p.Height/2 - mid))); dist < bestDist {
+				bestDist, c.current = dist, i
+			}
 		}
 		x0, y0 := c.off.X+o.X*c.scale, c.off.Y+o.Y*c.scale
 		x1, y1 := x0+p.Width*c.scale, y0+p.Height*c.scale
@@ -1001,6 +1093,7 @@ func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 	}
 	if c.live != nil && c.gPage == p {
 		DrawStroke(gtx.Ops, c.live)
+		c.drawPredictedInk(gtx)
 	}
 	if c.bend != nil && c.gPage == p {
 		DrawStroke(gtx.Ops, c.bend.cur)
@@ -1049,6 +1142,9 @@ func (c *Canvas) drawOverlay(gtx layout.Context, p *document.Page) {
 
 func (c *Canvas) handleEvents(gtx layout.Context) {
 	defer c.refreshLive()
+	if tabletScroll {
+		defer c.flushPinch(gtx)
+	}
 	big := pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
@@ -1070,13 +1166,18 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 		if !c.zoomEvent(&e) {
 			continue
 		}
+		// An orphaned touch move/release (for example after palm rejection
+		// or a gesture cancellation) must never feed a pen's live stroke.
+		if tabletScroll && e.Source == pointer.Touch && c.gesture != gPan &&
+			(e.Kind == pointer.Drag || e.Kind == pointer.Release) {
+			continue
+		}
 		c.hover, c.hovering = e.Position, e.Kind != pointer.Leave
 		switch e.Kind {
 		case pointer.Scroll:
-			stats.Active(gtx.Now)
 			c.zooming, c.scrolling = false, false
 			if e.Modifiers.Contain(key.ModShortcut) || e.Modifiers.Contain(key.ModCtrl) {
-				// Ctrl+wheel is also how Windows precision touchpads report pinch.
+				// Ctrl+wheel zooms about the pointer.
 				f := float32(math.Exp(float64(-e.Scroll.Y) * 0.01))
 				c.zoomAt(e.Position, max(0.85, min(1.18, f)))
 			} else {
@@ -1085,7 +1186,6 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			}
 			c.updateTransform(gtx)
 		case pointer.Press:
-			stats.Active(gtx.Now)
 			if c.editing != nil {
 				c.commitText()
 			}
@@ -1113,7 +1213,6 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			}
 			c.press(gtx, e)
 		case pointer.Drag:
-			stats.Active(gtx.Now)
 			if c.gesture == gPan {
 				d := e.Position.Sub(c.panLast)
 				c.pan = c.pan.Sub(d)

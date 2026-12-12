@@ -2,6 +2,8 @@
 
 package ui
 
+import "dot/internal/document"
+
 type backRoute uint8
 
 const (
@@ -9,11 +11,22 @@ const (
 	backHome
 	backNotebook
 	backSettings
+	backRecall
+	backStudy
 )
 
 // Settings has two real destinations. Other screens keep Android's
 // normal Back, including cross-task and back-to-launcher previews.
 func (a *App) backDestination() backRoute {
+	if a.recall.mode != recallOff && !a.home {
+		return backRecall
+	}
+	s := &a.studyLinks
+	if !a.home && !a.isPane && a.loading == "" && !a.showMenu && !a.showHelp &&
+		!a.settingsUI.over && !a.exportUI.on && !a.paletteUI.on && !a.linkUI.on && !a.tourUI.on && !a.penDock.guide &&
+		(s.ocr.stage != 0 || s.composer || s.preview.mark.Item != nil || len(s.history) > 0) {
+		return backStudy
+	}
 	if a.pane != nil || a.isPane || a.loading != "" || a.showHelp || a.paletteUI.on || a.exportUI.on || a.linkUI.on || a.tourUI.on {
 		return backSystem
 	}
@@ -51,7 +64,7 @@ func (g backGesture) apply(a *App, route backRoute) {
 		return
 	}
 	if !g.commit {
-		if !motionOff {
+		if !motionOff && route != backRecall && route != backStudy {
 			if route == backSettings {
 				a.guideShift = g.progress
 			} else {
@@ -67,5 +80,20 @@ func (g backGesture) apply(a *App, route backRoute) {
 		a.settingsUI.over = false
 	case backSettings:
 		a.penDock.guide = false
+	case backRecall:
+		a.recall.closing = true
+	case backStudy:
+		s := &a.studyLinks
+		switch {
+		case s.ocr.stage != 0:
+			s.ocr.close()
+		case s.composer:
+			s.composer, s.placing, s.working = false, false, false
+			s.dismiss()
+		case s.preview.mark.Item != nil:
+			s.dismiss()
+		default:
+			a.studyOpen(document.StudyLink{}, true)
+		}
 	}
 }

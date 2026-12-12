@@ -109,7 +109,7 @@ func (c *Canvas) InsertItems(items []document.Item) {
 		g = newGroupID()
 	}
 	c.ClearSelection()
-	layer := page.TopLayer()
+	layer := page.WritingLayer()
 	var batch document.Batch
 	var sel []selItem
 	for _, it := range items {
@@ -214,10 +214,13 @@ func abs(v int) int {
 	return v
 }
 
-// LockedCount is how many items are locked on the current page.
+// LockedCount is how many visible items are locked on the current page.
 func (c *Canvas) LockedCount() int {
 	n := 0
 	for _, l := range c.Doc.Pages[c.Current()].Layers {
+		if l.Hidden {
+			continue
+		}
 		for _, it := range l.Items {
 			if document.IsLocked(it) {
 				n++
@@ -227,13 +230,16 @@ func (c *Canvas) LockedCount() int {
 	return n
 }
 
-// UnlockAll unlocks every item on the current page and selects them.
+// UnlockAll unlocks every visible item on the current page and selects them.
 func (c *Canvas) UnlockAll() {
 	page := c.Doc.Pages[c.Current()]
 	c.ClearSelection()
 	var batch document.Batch
 	var items []selItem
 	for _, l := range page.Layers {
+		if l.Hidden {
+			continue
+		}
 		for _, it := range l.Items {
 			if document.IsLocked(it) {
 				n := document.WithLock(it, false)
@@ -594,6 +600,9 @@ func arrowLabel(page *document.Page, s *document.Stroke) (*document.RawElement, 
 	}
 	mid := arrowMid(s)
 	for _, l := range page.Layers {
+		if l.Hidden {
+			continue
+		}
 		for _, it := range l.Items {
 			if r, ok := it.(*document.RawElement); ok && r.Name == "text" && r.Attr("inkBg") != "" {
 				if b, ok := document.ItemBounds(r); ok && b.Expand(4).Contains(mid) {

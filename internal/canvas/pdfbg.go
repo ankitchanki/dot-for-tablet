@@ -17,6 +17,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 
 	"dot/internal/document"
+	"dot/internal/idletrim"
 	"dot/internal/pdf"
 )
 
@@ -31,15 +32,16 @@ type pdfKey struct {
 }
 
 type pdfEntry struct {
-	img       paint.ImageOp
-	pix       *image.RGBA // img's pixels, for shrinking it
-	low       bool        // img is the small stand-in (pdfLowDPI)
-	shrinking bool        // a stand-in is being made from img
-	dpi       int         // resolution of img; 0 = none yet
-	pending   int         // resolution being rendered; 0 = idle
-	failed    bool
-	gen       int // bumps on every finished render
-	lastUsed  uint64
+	img           paint.ImageOp
+	pix           *image.RGBA // img's pixels, for shrinking it
+	low           bool        // img is a stand-in or preview
+	shrinking     bool        // a stand-in is being made from img
+	dpi           int         // resolution of img; 0 = none or bounded preview
+	pending       int         // resolution being rendered; 0 = idle
+	failed        bool
+	previewFailed bool
+	gen           int // bumps on every finished render
+	lastUsed      uint64
 }
 
 // pdfs is shared by all windows; each canvas compares generations to know
@@ -68,6 +70,9 @@ var pdfBudget = 64 << 20 // a var so tests can shrink it
 // 15 pages: the ones you're likely to flip back to.
 const pdfLowDPI = 72
 
+// Pending-only marker; never stored as a rendered DPI or used by export.
+const pdfMovingPreview = 1
+
 var pdfLowBudget = 32 << 20 // a var so tests can shrink it
 
 // pdfStale is how many frames after leaving the screen a page counts as
@@ -79,6 +84,7 @@ const pdfStale = 30
 var pdfRender sync.Mutex
 
 // wantPDF asks for page key at a resolution suiting px-per-pt scale.
+// The caller holds pdfs until the new visible set has been published.
 func (c *Canvas) wantPDF(key pdfKey, scale float32) {
 	want := dpiSteps[len(dpiSteps)-1]
 	for _, d := range dpiSteps {
@@ -87,21 +93,49 @@ func (c *Canvas) wantPDF(key pdfKey, scale float32) {
 			break
 		}
 	}
-	pdfs.Lock()
 	e := pdfs.m[key]
 	if e == nil {
 		e = &pdfEntry{}
 		pdfs.m[key] = e
 	}
 	e.lastUsed = c.shared
+	// Reuse a ready image while the viewport moves. On a cache miss,
+	// request a bounded image, not a sharp texture for a transient page.
+	// A settled viewport and export still request the exact sharp DPI.
+	if tabletScroll && c.pdfMoving() {
+		if e.pix != nil || e.pending != 0 || e.previewFailed {
+			return
+		}
+		want = pdfMovingPreview
+	}
 	start := !e.failed && e.dpi < want && e.pending < want
 	if start {
 		e.pending = want
 	}
-	pdfs.Unlock()
 	if start {
 		go renderPDF(key, want, c.Wake, false)
 	}
+}
+
+// A fling can queue several expensive renders, then stop before the frame
+// counter expires them. On tablets keep only the latest requested
+// resolution of pages still visible in at least one pane. Caller holds pdfs.
+func queuedPDFNeeded(key pdfKey, e *pdfEntry, dpi int) bool {
+	if e == nil {
+		return false
+	}
+	if !tabletScroll {
+		return framesSince(sharedFrame.Load(), e.lastUsed) <= pdfStale
+	}
+	if e.pending != dpi {
+		return false
+	}
+	for c, shown := range pdfs.shown {
+		if shown[key] && c.Value() != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // renderPDF renders key at dpi. Unless force is set, it gives up if the
@@ -112,7 +146,7 @@ func renderPDF(key pdfKey, dpi int, wake func(), force bool) {
 	if !force {
 		pdfs.Lock()
 		e := pdfs.m[key]
-		stale := e == nil || framesSince(sharedFrame.Load(), e.lastUsed) > pdfStale
+		stale := !queuedPDFNeeded(key, e, dpi)
 		if stale && e != nil && e.pending == dpi {
 			e.pending = 0 // asked for again when it's back on screen
 		}
@@ -121,14 +155,31 @@ func renderPDF(key pdfKey, dpi int, wake func(), force bool) {
 			return
 		}
 	}
-	img, err := pdf.Render(key.path, key.page, dpi)
+	var img *image.RGBA
+	var err error
+	lightweight := tabletScroll && !force && dpi == pdfMovingPreview
+	if lightweight {
+		img, err = pdf.PreviewVisible(key.path, key.page)
+	} else {
+		img, err = pdf.Render(key.path, key.page, dpi)
+	}
 	if err == nil {
 		inkOnClear(img)
 	}
 	pdfs.Lock()
 	if e := pdfs.m[key]; e != nil {
 		if err != nil {
-			e.failed = true
+			if lightweight {
+				e.previewFailed = true
+			} else {
+				e.failed = true
+			}
+		} else if lightweight {
+			// Never overwrite a sharper image that arrived meanwhile.
+			if e.pix == nil {
+				e.img, e.pix, e.dpi = paint.NewImageOp(img), img, 0
+				e.low, e.shrinking = true, false
+			}
 		} else if dpi >= e.dpi || e.low {
 			e.img, e.pix, e.dpi = paint.NewImageOp(img), img, dpi
 			e.low, e.shrinking = false, false
@@ -165,6 +216,7 @@ func RenderPDFNow(path string, page, dpi int) {
 // It reports whether any visible page was invalidated after painting.
 func (c *Canvas) syncPDFs(visible []*document.Page) (repaint bool) {
 	shown := map[pdfKey]bool{}
+	pdfs.Lock()
 	for _, p := range visible {
 		if b := p.Background; b.Type == "pdf" && b.PDFPath != "" {
 			key := pdfKey{b.PDFPath, b.PDFPage}
@@ -175,11 +227,13 @@ func (c *Canvas) syncPDFs(visible []*document.Page) (repaint bool) {
 	if c.pdfSeen == nil {
 		c.pdfSeen = map[pdfKey]int{}
 	}
-	pdfs.Lock()
 	if len(shown) > 0 {
 		pdfs.shown[weak.Make(c)] = shown
 	} else {
 		delete(pdfs.shown, weak.Make(c))
+	}
+	if tabletScroll {
+		c.planPDFWarmup(visible, shown)
 	}
 	finished := map[pdfKey]bool{}
 	for k, e := range pdfs.m {
@@ -330,7 +384,11 @@ func shrinkPDFs(jobs []shrinkJob, wake func()) {
 		b := j.src.Bounds()
 		k := float64(pdfLowDPI) / float64(j.dpi)
 		dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(b.Dx())*k+0.5)), max(1, int(float64(b.Dy())*k+0.5))))
-		xdraw.BiLinear.Scale(dst, dst.Bounds(), j.src, b, xdraw.Src, nil) // widens to a tent filter when shrinking
+		if tabletScroll {
+			shrinkPreview(dst, j.src)
+		} else {
+			xdraw.BiLinear.Scale(dst, dst.Bounds(), j.src, b, xdraw.Src, nil)
+		}
 		pdfs.Lock()
 		if e := pdfs.m[j.key]; e != nil && e.shrinking && e.gen == j.gen {
 			e.img, e.pix, e.dpi = paint.NewImageOp(dst), dst, pdfLowDPI
@@ -342,6 +400,39 @@ func shrinkPDFs(jobs []shrinkJob, wake func()) {
 	releaseMemory()
 	if wake != nil {
 		wake()
+	}
+}
+
+// shrinkPreview averages the source pixels covered by each 72-dpi
+// stand-in pixel. Unlike a point sampler it cannot skip a thin scan line.
+// The full bilinear kernel allocates a 64 MB floating-point scratch image
+// for each A4 page at 288 dpi; this needs only the destination. This runs
+// only when shrinking an off-screen image, never for a sharp render.
+func shrinkPreview(dst, src *image.RGBA) {
+	sw, sh := src.Rect.Dx(), src.Rect.Dy()
+	dw, dh := dst.Rect.Dx(), dst.Rect.Dy()
+	y0 := 0
+	for y := 0; y < dh; y++ {
+		y1 := int(int64(y+1) * int64(sh) / int64(dh))
+		x0 := 0
+		for x := 0; x < dw; x++ {
+			x1 := int(int64(x+1) * int64(sw) / int64(dw))
+			var r, g, b, a int
+			for sy := y0; sy < y1; sy++ {
+				row := src.Pix[sy*src.Stride+x0*4 : sy*src.Stride+x1*4]
+				for i := 0; i+3 < len(row); i += 4 {
+					r += int(row[i])
+					g += int(row[i+1])
+					b += int(row[i+2])
+					a += int(row[i+3])
+				}
+			}
+			n := (x1 - x0) * (y1 - y0)
+			pixel := dst.Pix[y*dst.Stride+x*4:][:4]
+			pixel[0], pixel[1], pixel[2], pixel[3] = byte((r+n/2)/n), byte((g+n/2)/n), byte((b+n/2)/n), byte((a+n/2)/n)
+			x0 = x1
+		}
+		y0 = y1
 	}
 }
 
@@ -363,6 +454,12 @@ func pdfEvicted(p *document.Page) bool {
 // freed memory around, and macOS counts it against dot!. It is a full
 // garbage collection, so not while scrolling through a PDF.
 func releaseMemory() {
+	if tabletScroll {
+		// The desktop deadline below can fall in the middle of a long
+		// flick. Tablets have an app-wide idle watcher and low-memory hook.
+		idletrim.Request()
+		return
+	}
 	lastFreed.Store(time.Now().UnixNano())
 	if !releasing.CompareAndSwap(false, true) {
 		return
@@ -401,17 +498,21 @@ var (
 // Done on the sRGB numbers instead, greys and the soft edges of letters
 // come out paler.
 func inkOnClear(img *image.RGBA) {
-	lin, enc := srgbTables()
+	srgbTables()
 	px := img.Pix
 	for i := 0; i+3 < len(px); i += 4 {
-		r, g, b := lin[px[i]], lin[px[i+1]], lin[px[i+2]]
-		m := min(r, g, b) // the white in this pixel
-		// Alpha is kept in 8 bits: round it up (letting through no more
-		// white than the pixel has), then the colour carries the rest, so
-		// dark tones stay exact.
-		a := ((linOne-m)*255 + linOne - 1) / linOne
-		w := linOne - a*linOne/255
-		px[i], px[i+1], px[i+2], px[i+3] = enc[sub0(r, w)], enc[sub0(g, w)], enc[sub0(b, w)], uint8(a)
+		r, g, b := px[i], px[i+1], px[i+2]
+		if r == g && g == b {
+			// Text pages and gray scans are mostly neutral (including
+			// the white paper). Preserve exact color without three
+			// conversions or any division in the per-pixel loop.
+			tone := srgbNeutral[r]
+			px[i], px[i+1], px[i+2], px[i+3] = tone[0], tone[0], tone[0], tone[1]
+			continue
+		}
+		m := min(r, g, b) // decoding is monotonic; choose in byte space
+		row := &srgbPrintable[m]
+		px[i], px[i+1], px[i+2], px[i+3] = row[r], row[g], row[b], srgbNeutral[m][1]
 	}
 }
 
@@ -426,8 +527,10 @@ func sub0(a, b uint32) uint32 {
 const linOne = 1 << 16
 
 var srgbOnce sync.Once
-var srgbLin [256]uint32       // sRGB byte -> linear, 0..linOne
-var srgbEnc [linOne + 1]uint8 // linear -> sRGB byte
+var srgbLin [256]uint32           // sRGB byte -> linear, 0..linOne
+var srgbEnc [linOne + 1]uint8     // linear -> sRGB byte
+var srgbNeutral [256][2]uint8     // neutral tone and opacity
+var srgbPrintable [256][256]uint8 // minimum input, then channel
 
 func srgbTables() (*[256]uint32, *[linOne + 1]uint8) {
 	srgbOnce.Do(func() {
@@ -448,6 +551,16 @@ func srgbTables() (*[256]uint32, *[linOne + 1]uint8) {
 				c = 1.055*math.Pow(c, 1/2.4) - 0.055
 			}
 			srgbEnc[i] = uint8(math.Round(c * 255))
+		}
+		for i, m := range srgbLin {
+			// Round alpha up, letting through no more white than the
+			// source had. Identical to the original fixed-point transform.
+			a := ((linOne-m)*255 + linOne - 1) / linOne
+			w := linOne - a*linOne/255
+			for j, v := range srgbLin {
+				srgbPrintable[i][j] = srgbEnc[sub0(v, w)]
+			}
+			srgbNeutral[i] = [2]uint8{srgbPrintable[i][i], uint8(a)}
 		}
 	})
 	return &srgbLin, &srgbEnc

@@ -104,21 +104,28 @@ type ClickKind uint8
 
 // Drag detects drag gestures in the form of pointer.Drag events.
 type Drag struct {
-	dragging bool
-	pressed  bool
-	pid      pointer.ID
-	start    f32.Point
+	// DeferTouch lets a slider in a scrolling list wait for the pointer
+	// to be grabbed before reporting touch drags.
+	DeferTouch bool
+	dragging   bool
+	pressed    bool
+	pid        pointer.ID
+	start      f32.Point
 }
 
 // Scroll detects scroll gestures and reduces them to
 // scroll distances. Scroll recognizes mouse wheel
 // movements as well as drag and fling touch gestures.
 type Scroll struct {
-	dragging  bool
-	estimator fling.Extrapolation
-	flinger   fling.Animation
-	pid       pointer.ID
-	last      int
+	// DirectDrag lets a non-nested list follow a finger on the first move
+	// that claims a drag, and suppresses stale flings after a pause.
+	DirectDrag bool
+	passedSlop bool // DirectDrag touch moved far enough to scroll
+	dragging   bool
+	estimator  fling.Extrapolation
+	flinger    fling.Animation
+	pid        pointer.ID
+	last       int
 	// Leftover scroll.
 	scroll float32
 }
@@ -295,9 +302,14 @@ func (s *Scroll) Update(cfg unit.Metric, q input.Source, t time.Time, axis Axis,
 			s.last = int(math.Round(float64(v)))
 			s.estimator.Sample(e.Time, v)
 			s.dragging = true
+			s.passedSlop = false
 			s.pid = e.PointerID
 		case pointer.Release:
 			if s.pid != e.PointerID {
+				break
+			}
+			if s.DirectDrag && e.Source == pointer.Touch && (!s.dragging || !s.passedSlop || !s.estimator.Recent(e.Time)) {
+				s.dragging = false
 				break
 			}
 			fling := s.estimator.Estimate()
@@ -327,15 +339,25 @@ func (s *Scroll) Update(cfg unit.Metric, q input.Source, t time.Time, axis Axis,
 			s.estimator.Sample(e.Time, val)
 			v := int(math.Round(float64(val)))
 			dist := s.last - v
-			if e.Priority < pointer.Grabbed {
+			direct := s.DirectDrag && e.Source == pointer.Touch
+			// With no competing handler, Gio marks the first move Grabbed.
+			// That is ownership, not a decision that this tap is a drag.
+			// Once it crosses the threshold, follow even one-pixel moves.
+			if e.Priority < pointer.Grabbed || (direct && !s.passedSlop) {
 				slop := cfg.Dp(touchSlop)
-				if dist := dist; dist >= slop || -slop >= dist {
-					q.Execute(pointer.GrabCmd{Tag: s, ID: e.PointerID})
+				if -slop < dist && dist < slop {
+					continue
 				}
-			} else {
-				s.last = v
-				total += dist
+				if e.Priority < pointer.Grabbed {
+					q.Execute(pointer.GrabCmd{Tag: s, ID: e.PointerID})
+					if !direct {
+						continue
+					}
+				}
+				s.passedSlop = true
 			}
+			s.last = v
+			total += dist
 		}
 	}
 	total += s.flinger.Tick(t)
@@ -406,6 +428,14 @@ func (d *Drag) Update(cfg unit.Metric, q input.Source, axis Axis) (pointer.Event
 			if !d.dragging || e.PointerID != d.pid {
 				continue
 			}
+			if d.DeferTouch && e.Source == pointer.Touch && e.Priority < pointer.Grabbed && axis == Horizontal {
+				// A diagonal list swipe can cross both thresholds in one
+				// sample. Let the list claim predominantly vertical motion.
+				delta := e.Position.Sub(d.start)
+				if delta.Y*delta.Y > delta.X*delta.X {
+					continue
+				}
+			}
 			switch axis {
 			case Horizontal:
 				e.Position.Y = d.start.Y
@@ -420,10 +450,14 @@ func (d *Drag) Update(cfg unit.Metric, q input.Source, axis Axis) (pointer.Event
 				if diff.X*diff.X+diff.Y*diff.Y > float32(slop*slop) {
 					q.Execute(pointer.GrabCmd{Tag: d, ID: e.PointerID})
 				}
+				if d.DeferTouch && e.Source == pointer.Touch {
+					continue
+				}
 			}
 		case pointer.Release, pointer.Cancel:
 			d.pressed = false
-			if !d.dragging || e.PointerID != d.pid {
+			// A list grab emits a synthetic Cancel with no pointer ID.
+			if !d.dragging || (e.PointerID != d.pid && !(d.DeferTouch && e.Kind == pointer.Cancel)) {
 				continue
 			}
 			d.dragging = false

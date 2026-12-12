@@ -32,11 +32,10 @@ import (
 func TestPinsAndTags(t *testing.T) {
 	defer applyTheme(false, nil)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("DOT_SERVER_URL", "http://127.0.0.1:9")
 	marks.Load()
 	defer marks.Load()
 	cfg := settings.Default()
-	cfg.TourDone, cfg.HomeTourDone, cfg.AccountIntroDone = true, true, true
+	cfg.TourDone, cfg.HomeTourDone = true, true
 	cfg.SearchIntroDone = true
 	settings.Save(cfg)
 	th := material.NewTheme()

@@ -25,7 +25,6 @@ import (
 	"dot/internal/document"
 	inp "dot/internal/input"
 	"dot/internal/settings"
-	"dot/internal/stats"
 )
 
 // Every control on Home answers a click, at any window size.
@@ -33,9 +32,8 @@ import (
 func TestHomeLayout(t *testing.T) {
 	defer applyTheme(false, nil)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("DOT_SERVER_URL", "http://127.0.0.1:9")
 	cfg := settings.Default()
-	cfg.TourDone, cfg.HomeTourDone, cfg.AccountIntroDone = true, true, true
+	cfg.TourDone, cfg.HomeTourDone = true, true
 	cfg.SearchIntroDone = true
 	settings.Save(cfg)
 	th := material.NewTheme()
@@ -91,18 +89,12 @@ func TestHomeLayout(t *testing.T) {
 			}
 			h := &a.homeUI
 			if snap != "" {
-				for _, page := range []string{"home", "templates", "analytics", "leaderboard", "settings"} {
+				for _, page := range []string{"home", "templates", "settings"} {
 					a.leavePages()
 					a.toastUntil = time.Time{}
 					switch page {
 					case "templates":
 						h.gallery = true
-					case "analytics":
-						a.openStats()
-						a.pops, a.popAt = []stats.Badge{stats.Badges[12]}, now.Add(-time.Second)
-						a.toast, a.toastUntil = "Saved Physics lecture 4", now.Add(1500*time.Millisecond)
-					case "leaderboard":
-						a.openBoard()
 					case "settings":
 						a.openSettings()
 					}
@@ -125,7 +117,6 @@ func TestHomeLayout(t *testing.T) {
 					f.Close()
 				}
 				a.leavePages()
-				a.pops = nil
 				frame(true)
 			}
 
@@ -133,8 +124,8 @@ func TestHomeLayout(t *testing.T) {
 			// some point (after scrolling a short sidebar to its end too).
 			want := map[string]*widget.Clickable{
 				"new": &h.newBtn, "pdf": &h.pdfBtn, "open": &h.openBtn, "folder": &h.folderBtn, "back": &h.backBtn,
-				"analytics": &h.statsBtn, "leaderboard": &h.boardBtn, "keys": &h.keysBtn, "theme": &h.themeBtn, "github": &h.githubBtn,
-				"sign in": &h.avSignIn, "picture": &h.avatarBtn, "today": &h.chipToday, "streak": &h.chipStreak, "badges": &h.chipBadges,
+				"keys": &h.keysBtn, "theme": &h.themeBtn, "github": &h.githubBtn,
+				"picture":   &h.avatarBtn,
 				"file type": &h.fmtXopp, "notebooks": &h.navNotes, "templates": &h.navTemplates, "settings": &h.navSettings, "recent": &h.sortRecent, "a-z": &h.sortName,
 				"a notebook": &h.notes[0].click, "a subfolder": &h.folders[0].click,
 			}

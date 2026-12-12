@@ -122,11 +122,4 @@ func TestLeavingHomeFreesIt(t *testing.T) {
 	if len(a.homeUI.notes) != 1 {
 		t.Error("Home not filled in again on return")
 	}
-	a.statsUI.on, a.statsUI.data.Since = true, "2026-01-01"
-	a.pageChanges()
-	a.statsUI.on = false
-	a.pageChanges()
-	if a.statsUI.data.Since != "" {
-		t.Error("Analytics still held after closing it")
-	}
 }

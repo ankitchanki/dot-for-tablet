@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func (k *keyApp) fullFrame(ops *op.Ops, size image.Point, dp float32) {
 func newPaletteApp(t *testing.T) *keyApp {
 	k := newKeyApp(t, document.New())
 	k.results, k.isPane = make(chan func(), 64), true // a pane: no window title to set
-	k.cfg.NoUpdateCheck, k.cfg.NoBadgePops, k.cfg.NoFocusHint = true, true, true
+	k.cfg.NoUpdateCheck, k.cfg.NoFocusHint = true, true
 	return k
 }
 
@@ -113,8 +114,6 @@ func TestPaletteFinds(t *testing.T) {
 	for _, c := range []struct{ q, first string }{
 		{"pressure", "Pressure sensitivity"},
 		{"autosave", "Save every"},
-		{"leader", "Leaderboard"},
-		{"stats", "Analytics"},
 		{"eras", "Eraser"},
 		{"split", "Split view"},
 		{"prsens", "Pressure sensitivity"},
@@ -195,7 +194,11 @@ func TestPaletteSettingsExist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	previewRows := (&App{}).diagnosticRows(nil)
 	for _, s := range paletteSettings {
+		if s.group == "About" && slices.ContainsFunc(previewRows, func(row setting) bool { return row.name == s.name }) {
+			continue // build-tagged rows are attached to About, not declared in settingspage.go
+		}
 		if strings.HasPrefix(s.name, "dot! ") {
 			continue // the version's row
 		}
@@ -289,16 +292,9 @@ func TestSearchIntroShowsOnce(t *testing.T) {
 	}
 }
 
-func TestSearchInHelpMenuAndSheet(t *testing.T) {
+func TestSearchInShortcutSheet(t *testing.T) {
 	resetKeys()
 	defer resetKeys()
-	it, ok := findItem(menus(menuState{}, true), "act:"+string(actPalette))
-	if !ok || it.Label != "Search Everything…" {
-		t.Fatalf("Help menu: %v %+v", ok, it)
-	}
-	if m := menus(menuState{}, true); m[len(m)-1].Title != "Help" || m[len(m)-1].Items[0].ID != "act:"+string(actPalette) {
-		t.Error("search isn't first in the Help menu")
-	}
 	found := false
 	for _, r := range sheetRows() {
 		found = found || r.id == actPalette

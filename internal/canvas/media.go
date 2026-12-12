@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	_ "image/gif"
 	"image/png"
+	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -41,10 +42,30 @@ func (c *Canvas) InsertImage(data []byte) error {
 		}
 		data = buf.Bytes()
 	}
-	page, center := c.viewCenter()
 	b := img.Bounds()
+	c.InsertPreparedImage(data, b.Dx(), b.Dy())
+	return nil
+}
+
+// InsertPreparedImage adds PNG data already validated and decoded off-frame.
+func (c *Canvas) InsertPreparedImage(data []byte, width, height int) {
+	if c.scale <= 0 || len(c.tops) != len(c.Doc.Pages) {
+		c.InsertPreparedImageAtPageCenter(data, width, height)
+		return
+	}
+	page, center := c.viewCenter()
+	c.insertPreparedImage(page, center, data, width, height)
+}
+
+// InsertPreparedImageAtPageCenter can run before a new notebook's first layout.
+func (c *Canvas) InsertPreparedImageAtPageCenter(data []byte, width, height int) {
+	page := c.Doc.Pages[c.Current()]
+	c.insertPreparedImage(page, f32.Pt(page.Width/2, page.Height/2), data, width, height)
+}
+
+func (c *Canvas) insertPreparedImage(page *document.Page, center f32.Point, data []byte, width, height int) {
 	// Screenshots are usually 2× (Retina): 1 px ≈ 0.5 pt reads naturally.
-	w, h := float32(b.Dx())*0.5, float32(b.Dy())*0.5
+	w, h := float32(width)*0.5, float32(height)*0.5
 	if f := min(1, page.Width*0.8/w, page.Height*0.6/h); f < 1 {
 		w, h = w*f, h*f
 	}
@@ -52,7 +73,6 @@ func (c *Canvas) InsertImage(data []byte) error {
 	y := max(0, min(page.Height-h, center.Y-h/2))
 	el := newImage(data, document.Rect{Min: f32.Pt(x, y), Max: f32.Pt(x+w, y+h)})
 	c.addAndSelect(page, el)
-	return nil
 }
 
 func newImage(png []byte, r document.Rect) *document.RawElement {
@@ -74,9 +94,33 @@ func (c *Canvas) InsertText(s string) {
 	c.addAndSelect(page, document.NewText(center, c.TextSize, c.PenColor, s))
 }
 
+// PenTextTarget remembers the active page and viewport before native UI opens.
+// Confirmed text becomes one editable, undoable native item, never old ink.
+func (c *Canvas) PenTextTarget() func(string) bool {
+	doc := c.Doc
+	page, pt := c.viewCenter()
+	family, bold, italic, size, col := c.TextStyle()
+	font := FontAttr(family, bold, italic)
+	return func(value string) bool {
+		value = strings.TrimSpace(value)
+		if value == "" || c.Doc != doc || len(doc.Pages) == 0 || doc.Pages[c.Current()] != page {
+			return false
+		}
+		c.FinishText()
+		pos := centredAt(pt, font, size, value)
+		w, h := measureText(font, size, value)
+		pos.X = max(0, min(page.Width-w, pos.X))
+		pos.Y = max(0, min(page.Height-h, pos.Y))
+		el := document.NewText(pos, size, col, value)
+		el.SetAttr("font", font)
+		c.History.Do(doc, &document.AddItem{Page: page, Layer: page.WritingLayer(), Item: el})
+		return true
+	}
+}
+
 func (c *Canvas) addAndSelect(page *document.Page, it document.Item) {
 	c.ClearSelection()
-	layer := page.TopLayer()
+	layer := page.WritingLayer()
 	c.History.Do(c.Doc, &document.AddItem{Page: page, Layer: layer, Item: it})
 	c.Tool = Select
 	c.sel = newSelection(page, []selItem{{layer, it}})

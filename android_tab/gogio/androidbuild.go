@@ -66,7 +66,7 @@ const (
 
 		<item name="android:windowDrawsSystemBarBackgrounds">true</item>
 		<item name="android:navigationBarColor">#40000000</item>
-		<item name="android:statusBarColor">#40000000</item>
+		<item name="android:statusBarColor">@android:color/transparent</item>
 	</style>
 </resources>`
 )
@@ -101,6 +101,7 @@ func buildAndroid(tmpDir string, bi *buildInfo) error {
 	perms := []string{"default"}
 	const permPref = "gioui.org/app/permission/"
 	cfg := &packages.Config{
+		BuildFlags: []string{"-tags", bi.tags},
 		Mode: packages.NeedName +
 			packages.NeedFiles +
 			packages.NeedImports +
@@ -108,6 +109,7 @@ func buildAndroid(tmpDir string, bi *buildInfo) error {
 		Env: append(
 			os.Environ(),
 			"GOOS=android",
+			"GOARCH="+bi.archs[0],
 			"CGO_ENABLED=1",
 		),
 	}
@@ -294,6 +296,16 @@ func compileAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJava
 			"-bootclasspath", tools.androidjar,
 			"-d", classes,
 		)
+		if bi.appID == "app.dot.tablet" || bi.appID == "app.dot.tablet.forkpreview" {
+			// Keep Gio untouched; fail closed if its lifecycle changes.
+			if err := tabletActivity(tmpDir, javaFiles, strings.Contains(","+bi.tags+",", ",tabletdebug,")); err != nil {
+				return err
+			}
+			if err := tabletGioView(tmpDir, javaFiles); err != nil {
+				return err
+			}
+			javac.Args = append(javac.Args, "-classpath", filepath.Join(bi.pkgDir, "installer.jar"))
+		}
 		javac.Args = append(javac.Args, javaFiles...)
 		javac.Args = append(javac.Args, extraJava...)
 		builds.Go(func() error {
@@ -427,8 +439,7 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 			{path: filepath.Join("mipmap-xxhdpi", "ic_launcher.png"), size: 144},
 			{path: filepath.Join("mipmap-xxxhdpi", "ic_launcher.png"), size: 192},
 		}
-		// The tablet opts in to native adaptive layers. Other clients of this
-		// tool (including android_mobile) retain the upstream PNG behavior.
+		// The tablet opts in to native adaptive layers.
 		if *adaptiveRes != "" {
 			variants = append(variants, iconVariant{path: filepath.Join("mipmap-mdpi", "ic_launcher.png"), size: 48})
 			if err := os.CopyFS(resDir, os.DirFS(*adaptiveRes)); err != nil {
@@ -515,10 +526,10 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 {{end}}{{range .Features}}	<uses-feature android:{{.}} android:required="false"/>
 {{end}}	<application {{.IconSnip}} android:label="{{.AppName}}">
 		<activity android:name="org.gioui.GioActivity"
-			{{if eq .AppID "app.dot.tablet" "app.dot.tablet.forkpreview"}}android:enableOnBackInvokedCallback="true"{{end}}
+			{{if eq .AppID "app.dot.tablet" "app.dot.tablet.forkpreview"}}android:enableOnBackInvokedCallback="true" android:resizeableActivity="true"{{end}}
 			android:label="{{.AppName}}"
 			android:theme="@style/Theme.GioApp"
-			android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|keyboardHidden"
+			android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|keyboardHidden{{if eq .AppID "app.dot.tablet" "app.dot.tablet.forkpreview"}}|density{{end}}"
 			android:windowSoftInputMode="adjustResize"
 			android:launchMode="singleInstance"
 			android:exported="true">
@@ -526,6 +537,19 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 				<action android:name="android.intent.action.MAIN" />
 				<category android:name="android.intent.category.LAUNCHER" />
 			</intent-filter>
+			{{if eq .AppID "app.dot.tablet" "app.dot.tablet.forkpreview"}}
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:scheme="content" />
+				<data android:mimeType="text/html" />
+				<data android:mimeType="application/xhtml+xml" />
+				<data android:mimeType="text/markdown" />
+				<data android:mimeType="text/x-markdown" />
+				<data android:mimeType="text/plain" />
+				<data android:mimeType="application/pdf" />
+			</intent-filter>
+			{{end}}
 			{{range .Schemes}}
 			<intent-filter>
 				<action android:name="android.intent.action.VIEW"></action>
@@ -640,6 +664,34 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 		libFile := filepath.Join(arch.jniArch, "libgio.so")
 		if err := appendToZip(filepath.Join("lib", libFile), filepath.Join(tmpDir, "jni", libFile)); err != nil {
 			return err
+		}
+	}
+
+	if root := os.Getenv("DOT_TABLET_OCR_DIR"); root != "" {
+		for _, abi := range bi.archs {
+			arch := allArchs[abi].jniArch
+			for _, name := range []string{"libjpeg.so", "libleptonica.so", "libpngx.so", "libtesseract.so"} {
+				if err := appendToZip(filepath.Join("lib", arch, name), filepath.Join(root, "jni", arch, name)); err != nil {
+					return fmt.Errorf("OCR native dependency: %w", err)
+				}
+			}
+		}
+		for _, name := range []string{"eng.traineddata", "hin.traineddata"} {
+			if err := appendToZip(filepath.Join("assets", "ocr", name), filepath.Join(root, name)); err != nil {
+				return fmt.Errorf("OCR model: %w", err)
+			}
+		}
+		notices := os.Getenv("DOT_TABLET_OCR_NOTICES")
+		if notices == "" {
+			return errors.New("OCR packaging requires DOT_TABLET_OCR_NOTICES")
+		}
+		if err := appendToZip("assets/ocr/NOTICE.txt", filepath.Join(notices, "ocr-notices.txt")); err != nil {
+			return fmt.Errorf("OCR notices: %w", err)
+		}
+		for _, name := range []string{"Tesseract4Android.txt", "Tesseract.txt", "TessdataFast.txt", "Leptonica.txt", "Libpng.txt", "Libjpeg-IJG-README.txt"} {
+			if err := appendToZip(filepath.Join("assets", "ocr", "licenses", name), filepath.Join(notices, "ocr_licenses", name)); err != nil {
+				return fmt.Errorf("OCR license: %w", err)
+			}
 		}
 	}
 
@@ -1110,4 +1162,83 @@ func (w *errWriter) Write(p []byte) (n int, err error) {
 	n, err = w.w.Write(p)
 	*w.err = err
 	return
+}
+
+// Gio drops the action, grant flags and MIME before forwarding URL events.
+// Intercept the original Intent after its native view is ready, both for
+// onCreate and onNewIntent. Don't import again after a configuration restart.
+func tabletActivity(tmpDir string, sources []string, diagnostics bool) error {
+	for i, src := range sources {
+		if filepath.Base(src) != "GioActivity.java" {
+			continue
+		}
+		b, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		const cold, warm = "onNewIntent(this.getIntent());", "view.onIntentEvent(intent);"
+		const destroy, pause, resume = "view.destroy();", "view.pause();", "view.resume();"
+		for _, hook := range []string{destroy, pause, resume} {
+			if bytes.Count(b, []byte(hook)) != 1 {
+				return errors.New("review tablet HTML handling: GioActivity lifecycle changed")
+			}
+		}
+		b = bytes.Replace(b, []byte(destroy), []byte("app.dot.TabletPenText.detach(this); app.dot.TabletHTML.detach(this); "+destroy), 1)
+		b = bytes.Replace(b, []byte(pause), []byte("app.dot.TabletHTML.pause(this, true); "+pause), 1)
+		b = bytes.Replace(b, []byte(resume), []byte(resume+" app.dot.TabletHTML.pause(this, false);"), 1)
+		if diagnostics {
+			for call, hook := range map[string]string{
+				"view.start();": "app.dot.TabletDiagnostics.lifecycle(true); ",
+				"view.stop();":  "app.dot.TabletDiagnostics.lifecycle(false); ",
+			} {
+				if bytes.Count(b, []byte(call)) != 1 {
+					return errors.New("review tablet diagnostics: GioActivity visibility changed")
+				}
+				b = bytes.Replace(b, []byte(call), []byte(hook+call), 1)
+			}
+		}
+		if bytes.Count(b, []byte(cold)) != 1 || bytes.Count(b, []byte(warm)) != 1 {
+			return errors.New("review tablet document handling: GioActivity lifecycle changed")
+		}
+		b = bytes.Replace(b, []byte(cold), []byte("app.dot.TabletHTML.attach(this); app.dot.TabletPenText.attach(this); app.dot.TabletOpen.attachDrop(this, view); if (state == null) "+cold), 1)
+		b = bytes.Replace(b, []byte(warm), []byte("if (!app.dot.TabletOpen.handle(this, intent)) "+warm), 1)
+		sources[i] = filepath.Join(tmpDir, "GioActivity.java")
+		return os.WriteFile(sources[i], b, 0600)
+	}
+	return errors.New("missing GioActivity for tablet document handling")
+}
+
+// Extend only the tablet build behind the status bar. Gio will still
+// deliver its system insets to Go and update icon colors from luminance.
+func tabletGioView(tmpDir string, sources []string) error {
+	for i, src := range sources {
+		if filepath.Base(src) != "GioView.java" {
+			continue
+		}
+		b, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		const flags = "View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE"
+		const color = "window.setStatusBarColor(color);"
+		if bytes.Count(b, []byte(flags)) != 1 || bytes.Count(b, []byte(color)) != 1 {
+			return errors.New("review tablet edge-to-edge: GioView system bar handling changed")
+		}
+		b = bytes.Replace(b, []byte(flags), []byte(flags+" | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN"), 1)
+		b = bytes.Replace(b, []byte(color), []byte(
+			"window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS); "+
+				"window.setStatusBarColor(android.graphics.Color.TRANSPARENT); "+
+				"if (Build.VERSION.SDK_INT >= 29) window.setStatusBarContrastEnforced(false);"), 1)
+		if os.Getenv("DOT_TABLET_PREDICTION") == "1" {
+			const beforeDispatch = "\n\t\tdispatchMotionEvent(event);\n\t\treturn true;\n\t}\n\n\tprivate void setCursor"
+			if bytes.Count(b, []byte(beforeDispatch)) != 1 {
+				return errors.New("review tablet prediction: GioView touch dispatch changed")
+			}
+			b = bytes.Replace(b, []byte(beforeDispatch),
+				[]byte("\n\t\tapp.dot.TabletMotionPrediction.record(this, event);"+beforeDispatch), 1)
+		}
+		sources[i] = filepath.Join(tmpDir, "GioView.java")
+		return os.WriteFile(sources[i], b, 0600)
+	}
+	return errors.New("missing GioView for tablet edge-to-edge")
 }

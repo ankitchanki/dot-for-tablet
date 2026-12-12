@@ -1,5 +1,3 @@
-//go:build !windows && !(darwin && cgo)
-
 package trash
 
 import (
@@ -10,9 +8,8 @@ import (
 	"time"
 )
 
-// move follows the freedesktop.org Trash spec (GNOME, KDE, ...): the file
-// goes to ~/.local/share/Trash/files with a .trashinfo record, so the
-// desktop's Trash can restore it.
+// Keep the tablet app's private Trash format and paths compatible with
+// existing installations, including the original path and deletion time.
 func move(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {

@@ -1,5 +1,4 @@
-// Package trash moves files to the system Trash / Recycle Bin, so a
-// deleted notebook can always be restored.
+// Package trash moves deleted notebooks to the app's private Trash.
 package trash
 
 // Move puts path in the Trash.

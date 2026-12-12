@@ -41,7 +41,7 @@ type whatsNewUI struct {
 func (a *App) showWhatsNew() bool {
 	if !update.Released() || a.cfg.NotesSeen == update.Version || !a.cfg.HomeTourDone || a.tourUI.on || a.isPane ||
 		a.paletteUI.on || a.homeUI.confirmDelete != nil || a.homeUI.tagEdit.path != "" ||
-		a.showAccountIntro() || a.showSearchIntro() {
+		a.showSearchIntro() {
 		return false
 	}
 	whatsNew.Lock()

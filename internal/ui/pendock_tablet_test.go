@@ -22,7 +22,10 @@ import (
 
 // Drive the real widgets with finger events through Gio's input router.
 func penDockTestFrames(size image.Point, layoutFrame func(C)) (func(), func(int, int)) {
-	var r input.Router
+	return penDockTestFramesWithRouter(new(input.Router), size, layoutFrame)
+}
+
+func penDockTestFramesWithRouter(r *input.Router, size image.Point, layoutFrame func(C)) (func(), func(int, int)) {
 	var ops op.Ops
 	now := time.Now()
 	frame := func() {
@@ -122,10 +125,10 @@ func TestPenDockTouch(t *testing.T) {
 	}
 	hit(dockPen)
 	hit(dockPen)
-	if !a.showStyle || !a.quickFor() {
-		t.Fatal("second pen tap should open the native colour bar")
+	if a.showStyle || !a.penDock.wheel.open {
+		t.Fatal("second pen tap should open the native crescent, not the style panel")
 	}
-	a.showStyle = false
+	a.penDock.wheel.open = false
 	frame()
 	a.settingsUI.over = true
 	if a.penDockAvailable(C{}) {

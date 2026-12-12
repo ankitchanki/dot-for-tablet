@@ -33,9 +33,8 @@ func TestTabletSnapshot(t *testing.T) {
 	}
 	defer applyTheme(false, nil)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("DOT_SERVER_URL", "http://127.0.0.1:9")
 	cfg := settings.Default()
-	cfg.TourDone, cfg.HomeTourDone, cfg.AccountIntroDone, cfg.SearchIntroDone = true, true, true, true
+	cfg.TourDone, cfg.HomeTourDone, cfg.SearchIntroDone = true, true, true
 	settings.Save(cfg)
 	setUIScale(0) // the tablet's own size
 	th := material.NewTheme()
@@ -51,7 +50,6 @@ func TestTabletSnapshot(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(dir, "University"), 0o755)
 	a.scanNotes()
-	menu := newMenuWindow(func() {})
 
 	for _, sz := range []struct {
 		name string
@@ -71,7 +69,7 @@ func TestTabletSnapshot(t *testing.T) {
 			now = now.Add(30 * time.Millisecond)
 			a.drainResults()
 			gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: dp, PxPerSp: dp}, Now: now, Constraints: layout.Exact(size), Source: r.Source()}
-			menu.layout(scaled(gtx, float32(uiScale)/100), a, menuBarShown(a))
+			a.layoutWindow(scaled(gtx, float32(uiScale)/100))
 			r.Frame(&ops)
 		}
 		shot := func(name string) {

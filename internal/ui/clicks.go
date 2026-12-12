@@ -5,11 +5,10 @@ import (
 	"image/color"
 	"strconv"
 
-	"dot/internal/settings"
-
 	"dot/internal/canvas"
 	"dot/internal/document"
 	"dot/internal/ink"
+	"dot/internal/settings"
 )
 
 var toolOrder = []canvas.Tool{canvas.Select, canvas.Pen, canvas.Highlighter, canvas.Eraser, canvas.Shape, canvas.Fill, canvas.Text, canvas.Laser, canvas.Hand}
@@ -105,7 +104,9 @@ func (a *App) handleClicks(gtx C) {
 		if a.tools[i].Clicked(gtx) {
 			t := toolOrder[i]
 			if a.toolActive(t) {
-				a.showStyle = !a.showStyle // tap the active tool for its options
+				if !a.penDockStyleIntercept() {
+					a.showStyle = !a.showStyle
+				} // tap the active tool for its options
 			} else {
 				cv.SetTool(t)
 				a.arrowSel, cv.SelectBox = false, false
@@ -121,7 +122,7 @@ func (a *App) handleClicks(gtx C) {
 			a.pickArrow()
 		}
 	}
-	if a.styleBtn.Clicked(gtx) {
+	if a.styleBtn.Clicked(gtx) && !a.penDockStyleIntercept() {
 		a.showStyle = !a.showStyle
 	}
 	if a.backdrop.Clicked(gtx) {
@@ -143,6 +144,9 @@ func (a *App) handleClicks(gtx C) {
 		a.showPages = !a.showPages
 	}
 	if a.setupBtn.Clicked(gtx) {
+		if touchUI && a.tabletReaderCompact(gtx) {
+			a.showMenu = false
+		}
 		a.showSetup = !a.showSetup
 		a.stickerUI.on = false
 	}
@@ -151,7 +155,7 @@ func (a *App) handleClicks(gtx C) {
 	}
 
 	// Menu.
-	actions := []func(){a.goHome, a.newNotebook, func() { a.newWindow("") }, a.newProfileWindow, a.doOpen, a.choosePDF, func() { a.doSave(false, false) }, func() { a.doSave(true, false) },
+	actions := []func(){a.goHome, a.newNotebook, func() { a.newWindow("") }, a.doOpen, a.choosePDF, func() { a.doSave(false, false) }, func() { a.doSave(true, false) },
 		a.insertImageFile, a.insertPDFPages, a.insertImagePage, a.exportPDF, a.exportPNG, func() { a.showHelp = true }, a.replayTour,
 		a.openPalette}
 	for i := range actions {
@@ -345,6 +349,11 @@ func (a *App) handleClicks(gtx C) {
 	} else {
 		a.erW.Value = logUnmap(cv.EraserRadius, 2, 50)
 	}
+	if touchUI {
+		inSettings := (a.home && a.settingsUI.on) || (!a.home && a.settingsUI.over)
+		a.sensF.SetDeferTouch(inSettings)
+		a.smoothF.SetDeferTouch(inSettings)
+	}
 	if a.sensF.Update(gtx) {
 		cv.Ink.Sensitivity = a.sensF.Value
 	} else {
@@ -361,9 +370,16 @@ func (a *App) handleClicks(gtx C) {
 		a.taperB.Value = cv.Ink.Taper
 	}
 	if a.snapB.Update(gtx) {
-		cv.SnapShapes = a.snapB.Value
+		if cv.Tool == canvas.Highlighter {
+			cv.HighlightHoldMode = 1
+			if a.snapB.Value {
+				cv.HighlightHoldMode = 2
+			}
+		} else {
+			cv.SnapShapes = a.snapB.Value
+		}
 	} else {
-		a.snapB.Value = cv.SnapShapes
+		a.snapB.Value = cv.SnapHoldEnabled()
 	}
 	if a.hlSnapB.Update(gtx) {
 		cv.HighlightSnap = a.hlSnapB.Value
@@ -372,6 +388,11 @@ func (a *App) handleClicks(gtx C) {
 	}
 
 	// Selection bar.
+	if touchUI && a.selCleanInk.Clicked(gtx) && cv.CanCleanInk() {
+		if cv.CleanSelectedInk() == 0 {
+			a.notify("No ink needed smoothing")
+		}
+	}
 	if a.selDelete.Clicked(gtx) {
 		cv.DeleteSelection()
 	}
@@ -384,6 +405,9 @@ func (a *App) handleClicks(gtx C) {
 	a.favClicks(gtx)
 	a.stickerClicks(gtx)
 	if a.stickersBtn.Clicked(gtx) {
+		if touchUI && a.tabletReaderCompact(gtx) {
+			a.showMenu = false
+		}
 		a.stickerUI.on = !a.stickerUI.on
 		a.showSetup = false
 	}
@@ -391,6 +415,9 @@ func (a *App) handleClicks(gtx C) {
 		a.saveSticker()
 	}
 	if a.splitBtn.Clicked(gtx) {
+		if touchUI && a.tabletReaderCompact(gtx) {
+			a.showMenu = false
+		}
 		a.toggleSplit()
 	}
 	if a.selExport.Clicked(gtx) {
@@ -398,9 +425,6 @@ func (a *App) handleClicks(gtx C) {
 	}
 	if a.selExportBack.Clicked(gtx) {
 		a.selExporting = false
-	}
-	if a.selCopyPNG.Clicked(gtx) {
-		a.exportSelection("copy")
 	}
 	if a.selPNG.Clicked(gtx) {
 		a.exportSelection("png")
@@ -421,6 +445,9 @@ func (a *App) handleClicks(gtx C) {
 		cv.UnlockHinted()
 	}
 	if a.zoomBtn.Clicked(gtx) {
+		if touchUI && a.tabletReaderCompact(gtx) {
+			a.showMenu = false
+		}
 		cv.ToggleZoomWindow()
 	}
 	for i := range a.zoomCtl {

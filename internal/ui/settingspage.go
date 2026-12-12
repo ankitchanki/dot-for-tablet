@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -17,7 +18,6 @@ import (
 	"gioui.org/widget/material"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
-	"dot/internal/account"
 	"dot/internal/canvas"
 	"dot/internal/settings"
 	"dot/internal/update"
@@ -30,9 +30,16 @@ import (
 var gSettings = iconGlyph(icons.ActionSettings)
 
 type settingsState struct {
-	on   bool // the page on Home
-	over bool // the panel over a notebook
-	list widget.List
+	on          bool // the page on Home
+	over        bool // the panel over a notebook
+	list        widget.List
+	sectionList widget.List
+	sections    [8]widget.Clickable
+	section     int
+	split       bool
+
+	// Keep measured geometry, never recorded controls or input handlers.
+	measure settingsMeasure
 
 	// Gio caches rasterized icons by size and colour on each icon instance.
 	// Keep them per Settings view instead of re-decoding on every scroll frame.
@@ -42,18 +49,20 @@ type settingsState struct {
 
 	dark, light, recent, byName, dott, xopp widget.Clickable
 	saves                                   [len(autosaves)]widget.Clickable
-	motion, badges, hint, updates           widget.Bool
+	motion, hint, updates                   widget.Bool
 	folder, reveal, page                    widget.Clickable
-	account, picture                        widget.Clickable
+	picture                                 widget.Clickable
 	keys, tour, check, github, reset        widget.Clickable
 	accents                                 []widget.Clickable
 	sizes, cards                            [3]widget.Clickable
 	startHome, startLast                    widget.Clickable
 	eraseWhole, erasePrecise                widget.Clickable
 	penDot, penCross                        widget.Clickable
+	livePenPreview                          widget.Bool
+	livePenPreviewAvailable                 bool
 	art, labels, askTrash, keepButtons      widget.Bool
-	backup, clearRecent                     widget.Clickable
-	backing                                 bool      // a backup is being made
+	backup, verifyBackup, clearRecent       widget.Clickable
+	backing, verifyingBackup                bool      // a backup is being made
 	library                                 string    // "15 files, 120 MB. "
 	resetBy                                 time.Time // until then, a second click resets
 	saved                                   penPrefs  // what's on disk
@@ -63,6 +72,26 @@ type settingsState struct {
 	findAt time.Time
 	findY  int  // where the row is in the page, from the last frame
 	jump   bool // scroll to it once it has been measured
+}
+
+type settingsRowID struct{ group, name string }
+
+type settingsMeasure struct {
+	key    settingsMeasureKey
+	groups map[string]image.Point
+	rows   map[settingsRowID]int
+	height int
+}
+
+// Content and controls that can change a group's height independently of
+// the available width. The colours and on/off states do not change layout.
+type settingsMeasureKey struct {
+	width, section                        int
+	metric                                unit.Metric
+	check, backup, verify, library, reset string
+	page                                  settings.PageTemplate
+	toolbarRows                           int
+	recent, penDock                       bool
 }
 
 // findGlow is how long a row found with the palette stays lit.
@@ -103,7 +132,13 @@ func (a *App) openSettings() {
 		s.over = true
 	}
 	s.resetBy, s.saved = time.Time{}, a.penPrefs()
-	s.list.Position = layout.Position{}
+	if touchUI {
+		// Position alone leaves the previous fling alive. A fresh visit
+		// (or a palette jump) must not inherit momentum from a closed page.
+		s.list, s.sectionList = widget.List{}, widget.List{}
+	} else {
+		s.list.Position = layout.Position{}
+	}
 	a.measureLibrary()
 }
 
@@ -113,13 +148,23 @@ var uiSizes = interfaceSizes
 // tabletSkips are settings a tablet doesn't have: no folder to show or
 // pick, no hover for buttons to hide behind, no pointer, no keyboard.
 var tabletSkips = map[string]bool{"Notebook folder": true, "Keep buttons in view": true, "Pen pointer": true,
-	"Focus mode reminder": true, "Keyboard shortcuts": true}
+	"Focus mode reminder": true, "Keyboard shortcuts": true, "Background drawing": true}
 
 func (a *App) settingsClicks(gtx C) {
 	s := &a.settingsUI
+	if touchUI && s.split {
+		for i := range s.sections {
+			if s.sections[i].Clicked(gtx) && s.section != i {
+				s.section, s.list, s.jump = i, widget.List{}, false
+				s.find = ""
+			}
+		}
+	}
+
 	keep := func() { settings.Save(a.collectSettings()) }
 	if touchUI {
 		a.penDockSettingsClicks(gtx)
+		a.diagnosticClicks(gtx)
 		a.toolbarSettingsClicks(gtx)
 	}
 	if s.close.Clicked(gtx) || s.dimmer.Clicked(gtx) {
@@ -187,6 +232,22 @@ func (a *App) settingsClicks(gtx C) {
 		a.cv.PenCrosshair = true
 		keep()
 	}
+	if s.livePenPreviewAvailable && s.livePenPreview.Update(gtx) {
+		if setTabletLivePenPreview(s.livePenPreview.Value) {
+			a.cfg.LivePenPreview = s.livePenPreview.Value
+			for _, peer := range []*App{a.pane, a.pageNotesParent} {
+				if peer != nil {
+					peer.cfg.LivePenPreview = a.cfg.LivePenPreview
+				}
+			}
+			keep()
+		} else {
+			s.livePenPreviewAvailable, s.livePenPreview.Value = false, false
+			a.notify("Live pen preview is unavailable on this tablet")
+		}
+	} else {
+		s.livePenPreview.Value = a.cfg.LivePenPreview
+	}
 	if s.keepButtons.Update(gtx) {
 		a.cfg.KeepButtons = s.keepButtons.Value
 		keep()
@@ -194,7 +255,11 @@ func (a *App) settingsClicks(gtx C) {
 		s.keepButtons.Value = a.cfg.KeepButtons
 	}
 	if s.backup.Clicked(gtx) {
+		a.drainCloseDraft(gtx)
 		a.backUp()
+	}
+	if s.verifyBackup.Clicked(gtx) {
+		a.verifyBackup()
 	}
 	if s.clearRecent.Clicked(gtx) {
 		a.cfg.Recent = nil
@@ -205,7 +270,7 @@ func (a *App) settingsClicks(gtx C) {
 	for _, b := range []struct {
 		w   *widget.Bool
 		off *bool
-	}{{&s.motion, &motionOff}, {&s.badges, &a.cfg.NoBadgePops}, {&s.hint, &a.cfg.NoFocusHint}, {&s.updates, &a.cfg.NoUpdateCheck},
+	}{{&s.motion, &motionOff}, {&s.hint, &a.cfg.NoFocusHint}, {&s.updates, &a.cfg.NoUpdateCheck},
 		{&s.art, &a.cfg.NoPenArt}, {&s.labels, &a.cfg.NoFileLabels}, {&s.askTrash, &a.cfg.NoTrashAsk}} {
 		if b.w.Update(gtx) {
 			*b.off = !b.w.Value
@@ -229,16 +294,6 @@ func (a *App) settingsClicks(gtx C) {
 		keep()
 		a.notify("New notebooks: back to A4 lined white")
 	}
-	if s.account.Clicked(gtx) {
-		switch _, in := account.Current(); {
-		case a.signCancel != nil:
-			a.cancelSignIn()
-		case in:
-			a.signOut()
-		default:
-			a.startSignIn()
-		}
-	}
 	if s.picture.Clicked(gtx) {
 		a.chooseAvatar()
 	}
@@ -246,11 +301,15 @@ func (a *App) settingsClicks(gtx C) {
 		a.openShortcuts()
 	}
 	if s.tour.Clicked(gtx) {
-		if !a.home {
-			a.goHome()
+		startTour := func(a *App) {
+			a.leavePages()
+			a.tourUI = tourState{on: true, home: true, steps: homeTourSteps()}
 		}
-		a.leavePages()
-		a.tourUI = tourState{on: true, home: true, steps: homeTour}
+		if !a.home {
+			a.goHomeThen(startTour)
+		} else {
+			startTour(a)
+		}
 	}
 	if s.check.Clicked(gtx) {
 		if rel, ok := newerRelease(); ok {
@@ -274,11 +333,11 @@ func (a *App) settingsClicks(gtx C) {
 }
 
 // resetSettings puts the preferences back as they came. The notebooks,
-// where they're kept, saved pens, shortcuts and the account stay.
+// where they're kept, saved pens, shortcuts and the local picture stay.
 func (a *App) resetSettings() {
 	old, d := a.cfg, settings.Default()
 	d.SaveDir, d.Recent, d.RecentColors, d.PenFavs, d.Keys = old.SaveDir, old.Recent, old.RecentColors, old.PenFavs, old.Keys
-	d.TourDone, d.HomeTourDone, d.AccountIntroDone = old.TourDone, old.HomeTourDone, old.AccountIntroDone
+	d.TourDone, d.HomeTourDone = old.TourDone, old.HomeTourDone
 	d.SearchIntroDone, d.NotesSeen = old.SearchIntroDone, old.NotesSeen
 	a.cfg = d
 	a.applySettings()
@@ -305,6 +364,7 @@ type setting struct {
 }
 
 func (a *App) settingsView(gtx C) D {
+	a.diagnosticSettingsReset()
 	s := &a.settingsUI
 	s.list.Axis = layout.Vertical
 	if s.icons.palette == nil {
@@ -321,7 +381,7 @@ func (a *App) settingsView(gtx C) D {
 	button := func(c *widget.Clickable, g glyph, label string) layout.Widget {
 		return func(gtx C) D { return a.flatButton(gtx, c, g, label, false) }
 	}
-	slider := func(f *widget.Float, value string) layout.Widget {
+	slider := func(f *widget.Float, name, value string) layout.Widget {
 		return func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx C) D {
@@ -329,7 +389,11 @@ func (a *App) settingsView(gtx C) D {
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
 					sl := material.Slider(a.th, f)
 					sl.Color, sl.FingerSize = cAccent, 22
-					return sl.Layout(gtx)
+					d := recordWidget(gtx, sl.Layout)
+					defer clip.Rect{Max: d.dims.Size}.Push(gtx.Ops).Pop()
+					semantic.DescriptionOp(name).Add(gtx.Ops)
+					d.call.Add(gtx.Ops)
+					return d.dims
 				}),
 				layout.Rigid(func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Dp(64) // the values line up at the right
@@ -348,13 +412,6 @@ func (a *App) settingsView(gtx C) D {
 			label = "1 min"
 		}
 		saves = append(saves, segment{&s.saves[i], label, a.autosaveEvery() == time.Duration(sec)*time.Second})
-	}
-	who, whoLabel, whoGlyph := "Sign in to join the leaderboard and keep your progress.", "Sign in", gAccount
-	if u, in := account.Current(); in {
-		who, whoLabel, whoGlyph = "Signed in as "+displayName(u.User)+".", "Sign out", gSignOut
-	}
-	if a.signCancel != nil {
-		who, whoLabel, whoGlyph = "Waiting for the browser…", "Cancel", gClose
 	}
 	check, checkGlyph := "Check now", gExport
 	if rel, ok := newerRelease(); ok {
@@ -395,6 +452,10 @@ func (a *App) settingsView(gtx C) D {
 	if s.backing {
 		backup = "Backing up…"
 	}
+	verify := "Verify…"
+	if s.verifyingBackup {
+		verify = "Verifying…"
+	}
 	if len(a.cfg.Recent) > 0 {
 		recents = button(&s.clearRecent, gClose, "Clear")
 	}
@@ -425,12 +486,13 @@ func (a *App) settingsView(gtx C) D {
 		{"File type labels", "PDF and Xournal++, on the notebooks.", on(&s.labels, "File type labels")},
 	}}
 	data := group{s.icons.save, "Your data", []setting{
-		{"Back up notebooks", s.library + "Saves them all in one .zip file.", button(&s.backup, gExport, backup)},
+		{"Back up notebooks", s.library + "Saves the folder and PDF side notes in one verified ZIP.", button(&s.backup, gExport, backup)},
+		{"Verify backup", "Checks ZIP files without restoring or changing anything.", button(&s.verifyBackup, gDone, verify)},
 		{"Recent list", "In a notebook's menu. The notebooks stay.", recents},
 	}}
 	writing := group{gPen, "Writing", []setting{
-		{"Pressure sensitivity", "How much pressing harder thickens the ink.", slider(&a.sensF, sensLabel(a.cv.Ink.Sensitivity))},
-		{"Stabiliser", "Steadies shaky lines.", slider(&a.smoothF, fmt.Sprintf("%.0f%%", a.cv.Ink.Smoothing*100))},
+		{"Pressure sensitivity", "How much pressing harder thickens the ink.", slider(&a.sensF, "Pressure sensitivity", sensLabel(a.cv.Ink.Sensitivity))},
+		{"Stabiliser", "Steadies shaky lines.", slider(&a.smoothF, "Stabiliser", fmt.Sprintf("%.0f%%", a.cv.Ink.Smoothing*100))},
 		{"Tapered ends", "Strokes start and finish thin.", on(&a.taperB, "Tapered ends")},
 		{"Draw and hold for shapes", "Hold the pen still and a rough shape becomes a clean one.", on(&a.snapB, "Draw and hold for shapes")},
 		{"Straight highlights", "The highlighter follows the line of words.", on(&a.hlSnapB, "Straight highlights")},
@@ -440,12 +502,10 @@ func (a *App) settingsView(gtx C) D {
 		{"Keep buttons in view", "Undo, pages and the rest don't hide in the corners.", on(&s.keepButtons, "Keep buttons in view")},
 	}}
 	notify := group{s.icons.bell, "Notifications", []setting{
-		{"Badges and levels", "A card when you earn one. Focus mode always hides them.", on(&s.badges, "Badges and levels")},
 		{"Focus mode reminder", "Shown when a notebook opens.", on(&s.hint, "Focus mode reminder")},
 	}}
-	you := group{gAccount, "Account", []setting{
-		{"Google account", who, button(&s.account, whoGlyph, whoLabel)},
-		{"Profile picture", "", button(&s.picture, s.icons.camera, "Change…")},
+	you := group{gPerson, "Profile", []setting{
+		{"Profile picture", "Stored only on this tablet.", button(&s.picture, s.icons.camera, "Change…")},
 	}}
 	about := group{gInfo, "About", []setting{
 		{"dot! " + update.Version, "", button(&s.check, checkGlyph, check)},
@@ -457,27 +517,70 @@ func (a *App) settingsView(gtx C) D {
 	}}
 
 	if touchUI {
-		writing.rows = append(writing.rows, setting{"PenDock", "Keep pen tools and undo beside the page.", a.penDockControls})
+		about.rows = a.diagnosticRows(about.rows)
+		writing.rows = append(writing.rows, setting{"PenDock", "Replace the main toolbar with an optional writing dock.", a.penDockControls})
+		if s.livePenPreviewAvailable {
+			writing.rows = append(writing.rows, setting{"Live pen preview (experimental)", "Tries to reduce visible pen lag. Saved ink never uses prediction.", on(&s.livePenPreview, "Live pen preview (experimental)")})
+		}
+		writing.rows = a.penDockFollowRows(writing.rows)
 	}
 	toolbar := group{gSetup, "Toolbar layout", nil}
 	if touchUI {
 		toolbar.rows = a.toolbarRows()
 	}
-	// Two columns about as long as each other, or one if it's narrow.
+	// Wide tablet Settings uses a persistent navigation rail and lays out
+	// only the selected settings groups. Narrow panes still show one list.
+	sections := [...]settingsSection{
+		{"Writing & S Pen", gPen, []group{writing}},
+		{"Reading", gPDF, []group{toolbar}},
+		{"Appearance", s.icons.palette, []group{appearance}},
+		{"Library", gHome, []group{home}},
+		{"Notebooks", gSetup, []group{notebooks}},
+		{"Your data", s.icons.save, []group{data}},
+		{"Profile", gPerson, []group{you}},
+		{"About", gInfo, []group{about}},
+	}
+	split := touchUI && gtx.Constraints.Max.X >= gtx.Dp(680) && gtx.Constraints.Max.X > gtx.Constraints.Max.Y
+	if touchUI && s.split != split {
+		s.list = widget.List{List: layout.List{Axis: layout.Vertical}}
+		s.split = split
+	}
+	if split && s.jump {
+		s.section = settingsSectionForRow(sections[:], s.find, s.section)
+	}
+	active := s.section
+	// The list requests one or more groups as one child. Without culling, a
+	// swipe re-lays out every offscreen control, including all their labels.
+	viewport := gtx.Constraints.Max.Y
+	var from, to int
+	var cull bool
 	column := func(groups ...group) layout.Widget {
 		return func(gtx C) D {
 			ch := make([]layout.FlexChild, 0, len(groups))
 			y := 0 // how far down the column each group starts
 			for _, g := range groups {
-				if len(g.rows) == 0 {
-					continue
-				}
 				if touchUI {
 					// Each group owns a fresh row slice and is used in just one column.
 					g.rows = slices.DeleteFunc(g.rows, func(r setting) bool { return tabletSkips[r.name] })
 				}
+				// A tablet can hide the last control in a section. Never keep
+				// a dangling heading or measure an empty card for it.
+				if len(g.rows) == 0 {
+					continue
+				}
 				ch = append(ch, layout.Rigid(func(gtx C) D {
-					d := a.settingsGroup(gtx, g, y)
+					if cull {
+						sz := s.measure.groups[g.name]
+						if sz.Y > 0 && (y+sz.Y < from || y > to) {
+							y += sz.Y
+							return D{Size: sz}
+						}
+					}
+					d := a.settingsGroup(gtx, g, y, from, to)
+					a.diagnosticSettingsGroup(g.name, y, d.Size.Y)
+					if touchUI {
+						s.measure.groups[g.name] = d.Size
+					}
 					y += d.Size.Y
 					return d
 				}))
@@ -485,8 +588,38 @@ func (a *App) settingsView(gtx C) D {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ch...)
 		}
 	}
-	all := func(gtx C) D {
+	all := func(gtx C) (dims D) {
 		w, gap := gtx.Constraints.Max.X, gtx.Dp(24)
+		if touchUI {
+			key := settingsMeasureKey{width: w, section: active, metric: gtx.Metric,
+				check: check, backup: backup, verify: verify, library: s.library, reset: reset,
+				page: a.cfg.DefaultPage, toolbarRows: len(toolbar.rows), recent: len(a.cfg.Recent) > 0, penDock: a.cfg.PenDock}
+			if s.measure.groups == nil || s.measure.key != key {
+				s.measure = settingsMeasure{key: key, groups: make(map[string]image.Point, 9), rows: make(map[settingsRowID]int, 40)}
+			}
+			defer func() { s.measure.height = dims.Size.Y }()
+			// Gio updates Position before asking for this child and clamps
+			// overscroll afterwards. Keep the end and the old title in view
+			// during that adjustment, and measure all rows on a palette jump.
+			pos := s.list.Position
+			body := 1
+			if split || s.over && !a.home {
+				body = 0
+			}
+			cull = !s.jump && s.measure.height > 0 && pos.First <= body
+			pad := gtx.Dp(32)
+			from = max(0, min(pos.Offset, s.measure.height-viewport)-pad)
+			if pos.First < body {
+				from = 0
+			}
+			to = max(0, pos.Offset) + viewport + pad
+			if !cull {
+				from, to = 0, 0
+			}
+		}
+		if split {
+			return column(sections[active].groups...)(gtx)
+		}
 		if w < gtx.Dp(860) {
 			return column(appearance, home, notebooks, writing, toolbar, notify, data, you, about)(gtx)
 		}
@@ -498,7 +631,7 @@ func (a *App) settingsView(gtx C) D {
 	}
 	if s.jump { // after this frame has measured where the row is
 		first := 1 // under the title
-		if s.over && !a.home {
+		if split || s.over && !a.home {
 			first = 0
 		}
 		defer func() {
@@ -506,6 +639,9 @@ func (a *App) settingsView(gtx C) D {
 			s.list.Position = layout.Position{First: first, Offset: max(0, s.findY-gtx.Dp(60))}
 			gtx.Execute(op.InvalidateCmd{})
 		}()
+	}
+	if split {
+		return a.splitSettings(gtx, sections[:], all)
 	}
 	if s.over && !a.home { // the title stays, with the ✕
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -534,7 +670,7 @@ type group struct {
 }
 
 // top is how far down its column the group starts, to find a row by.
-func (a *App) settingsGroup(gtx C, g group, top int) D {
+func (a *App) settingsGroup(gtx C, g group, top, from, to int) D {
 	w := gtx.Constraints.Max.X
 	ss := &a.settingsUI
 	glow := ss.find != "" && gtx.Now.Before(ss.findAt.Add(findGlow))
@@ -564,40 +700,54 @@ func (a *App) settingsGroup(gtx C, g group, top int) D {
 	ch = append(ch, layout.Rigid(func(gtx C) D {
 		m := recordWidget(gtx, func(gtx C) D {
 			gtx.Constraints.Min.X = w
-			list := make([]layout.FlexChild, 0, len(g.rows)*2)
-			ry := 0 // how far down the card
+			// A partially visible group can contain more than a screen of
+			// hidden controls. Reuse only row heights (not painted operations
+			// or event handlers) under the same measurement key. With no
+			// previous measure or on a palette jump, to==0 measures all.
+			ry, inset, line := 0, gtx.Dp(16), max(1, gtx.Dp(1))
 			for i, r := range g.rows {
 				if i > 0 {
-					list = append(list, layout.Rigid(func(gtx C) D {
-						in := gtx.Dp(16)
-						paint.FillShape(gtx.Ops, cardLine, clip.Rect{Min: image.Pt(in, 0), Max: image.Pt(w-in, max(1, gtx.Dp(1)))}.Op())
-						ry += max(1, gtx.Dp(1))
-						return D{Size: image.Pt(w, max(1, gtx.Dp(1)))}
-					}))
+					if to == 0 || (y+ry+line >= from && y+ry <= to) {
+						paint.FillShape(gtx.Ops, cardLine, clip.Rect(image.Rect(inset, ry, w-inset, ry+line)).Op())
+					}
+					ry += line
 				}
-				list = append(list, layout.Rigid(func(gtx C) D {
-					if r.name != ss.find {
-						d := a.settingRow(gtx, r, w)
-						ry += d.Size.Y
-						return d
-					}
+				found := r.name == ss.find
+				if found {
 					ss.findY = y + ry
+				}
+				id := settingsRowID{g.name, r.name}
+				if h := ss.measure.rows[id]; to > 0 && h > 0 && (y+ry+h < from || y+ry > to) {
+					ry += h
+					continue
+				}
+				off := offset(gtx, 0, ry)
+				var d D
+				if found && glow {
 					row := recordWidget(gtx, func(gtx C) D { return a.settingRow(gtx, r, w) })
-					if glow { // the row the palette found
-						rr := image.Rectangle{Min: image.Pt(gtx.Dp(4), gtx.Dp(3)), Max: image.Pt(w-gtx.Dp(4), row.dims.Size.Y-gtx.Dp(3))}
-						paint.FillShape(gtx.Ops, withAlpha(cAccent, 0x2c), clip.UniformRRect(rr, gtx.Dp(9)).Op(gtx.Ops))
-					}
+					rr := image.Rect(gtx.Dp(4), gtx.Dp(3), w-gtx.Dp(4), row.dims.Size.Y-gtx.Dp(3))
+					paint.FillShape(gtx.Ops, withAlpha(cAccent, 0x2c), clip.UniformRRect(rr, gtx.Dp(9)).Op(gtx.Ops))
 					row.call.Add(gtx.Ops)
-					ry += row.dims.Size.Y
-					return row.dims
-				}))
+					d = row.dims
+				} else {
+					d = a.settingRow(gtx, r, w)
+				}
+				off.Pop()
+				if touchUI {
+					ss.measure.rows[id] = d.Size.Y
+				}
+				ry += d.Size.Y
 			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, list...)
+			return D{Size: image.Pt(w, ry)}
 		})
 		r := image.Rectangle{Max: image.Pt(w, m.dims.Size.Y)}
 		rad := gtx.Dp(12)
-		paint.FillShape(gtx.Ops, cardBG, clip.UniformRRect(r, rad).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, cardLine, clip.Stroke{Path: clip.UniformRRect(r, rad).Path(gtx.Ops), Width: 1}.Op())
+		if touchUI {
+			settingsCard(gtx, r, rad, cardBG, cardLine)
+		} else {
+			paint.FillShape(gtx.Ops, cardBG, clip.UniformRRect(r, rad).Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, cardLine, clip.Stroke{Path: clip.UniformRRect(r, rad).Path(gtx.Ops), Width: 1}.Op())
+		}
 		m.call.Add(gtx.Ops)
 		return D{Size: r.Max}
 	}))
@@ -656,16 +806,12 @@ func (a *App) settingRow(gtx C, s setting, w int) D {
 
 // leavePages goes back to the notebooks from any other page of Home.
 func (a *App) leavePages() {
-	a.statsUI.on, a.boardUI.on, a.settingsUI.on, a.homeUI.gallery = false, false, false, false
+	a.settingsUI.on, a.homeUI.gallery = false, false
 }
 
 // homePage is which page of Home is showing.
 func (a *App) homePage() string {
 	switch {
-	case a.boardUI.on:
-		return "leaderboard"
-	case a.statsUI.on:
-		return "analytics"
 	case a.settingsUI.on:
 		return "settings"
 	case a.homeUI.gallery:
@@ -684,6 +830,9 @@ func pagePad(gtx C) unit.Dp {
 
 // scroll is a page's list, with a slim scrollbar over its edge.
 func (a *App) scroll(l *widget.List) material.ListStyle {
+	if touchUI && (l == &a.settingsUI.list || l == &a.homeUI.list) {
+		l.SetDirectDrag(true)
+	}
 	s := material.List(a.th, l)
 	s.AnchorStrategy = material.Overlay
 	s.Indicator.Color, s.Indicator.HoverColor = withAlpha(cText, 0x30), withAlpha(cText, 0x70)
@@ -694,12 +843,21 @@ func (a *App) scroll(l *widget.List) material.ListStyle {
 // pageList scrolls parts down a page.
 func (a *App) pageList(gtx C, l *widget.List, parts []layout.Widget) D {
 	pad := pagePad(gtx)
-	return a.scroll(l).Layout(gtx, len(parts)+1, func(gtx C, i int) D {
+	before := l.Position
+	d := a.scroll(l).Layout(gtx, len(parts)+1, func(gtx C, i int) D {
 		if i == len(parts) {
 			return D{Size: image.Pt(0, gtx.Dp(24))}
 		}
 		return layout.Inset{Left: pad, Right: pad}.Layout(gtx, parts[i])
 	})
+	// The fling requests its own display ticks. Keep the next one queued
+	// during direct dragging too, only after actual displacement. A still
+	// finger, tap or clamped edge does not run a redraw loop.
+	if touchUI && l == &a.settingsUI.list && l.List.Dragging() &&
+		(before.First != l.Position.First || before.Offset != l.Position.Offset) {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	return d
 }
 
 // pageTitle heads a page: its name, a quiet line, and (right may be nil)

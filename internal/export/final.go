@@ -2,6 +2,7 @@ package export
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -27,8 +28,11 @@ func FinalPDFQuality(w io.Writer, d *document.Document, q Quality) error {
 	var sources []pdf.Source
 	var overlays []pdf.Overlay
 	hasPDF := false
-	for _, p := range d.Pages {
-		if b := p.Background; b.Type == "pdf" && b.PDFPath != "" {
+	for i, p := range d.Pages {
+		if b := p.Background; b.Type == "pdf" {
+			if b.PDFPath == "" {
+				return fmt.Errorf("page %d is missing its original PDF", i+1)
+			}
 			sources = append(sources, pdf.Source{Path: b.PDFPath, Page: b.PDFPage})
 			overlays = append(overlays, overlay(p, q))
 			hasPDF = true
@@ -68,6 +72,12 @@ func overlay(p *document.Page, q Quality) pdf.Overlay {
 			}
 		case *document.RawElement:
 			switch it.Name {
+			case document.StickyName:
+				pos := document.StickyPosition(it, p)
+				ov.Stickies = append(ov.Stickies, pdf.Sticky{
+					Box:  [4]float32{pos.X, pos.Y, min(p.Width, pos.X+document.StickySize), min(p.Height, pos.Y+document.StickySize)},
+					Body: it.Text(), Color: document.StickyColor(document.StickyColorIndex(it)),
+				})
 			case "text":
 				size := it.Float("size")
 				if size <= 0 {

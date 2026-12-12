@@ -21,7 +21,6 @@ import (
 
 	"dot/internal/document"
 	"dot/internal/ink"
-	"dot/internal/stats"
 )
 
 // SetTool switches tools, finishing any text edit and dropping the
@@ -118,6 +117,7 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 	case Pen, Highlighter:
 		c.gesture = gInk
 		pressure, real := c.Input.Begin(pt, e.Time)
+		c.stylusStrokeReal = real && e.Source != pointer.Touch
 		c.engine.Cfg, c.engine.Style, c.engine.Base = c.Ink, c.PenStyle, c.PenWidth
 		s := &document.Stroke{Tool: document.ToolPen, Color: c.PenColor, Width: c.PenWidth, Style: c.LineStyle}
 		if c.Tool == Highlighter {
@@ -130,6 +130,7 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 		}
 		c.engine.Begin(pt, pressure, real, e.Time)
 		c.inkT = e.Time
+		c.inkPreviewEligible = false
 		s.Points = c.engine.Points
 		if c.Tool == Pen {
 			s.Widths = c.engine.Widths
@@ -152,12 +153,10 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 		}
 	case Fill:
 		c.pour(page, pt)
-		stats.Count("fill")
 	case Eraser:
 		c.gesture, c.erased = gErase, nil
 		c.eraseAt(pt)
 	case Laser:
-		stats.Count("laser")
 		c.gesture = gLaser
 		c.lasers = append(c.lasers, laserStroke{page: page, pts: []f32.Point{pt}})
 	case Text:
@@ -195,10 +194,12 @@ func (c *Canvas) drag(gtx layout.Context, e pointer.Event) {
 				}
 			}
 		}
-		pressure, _ := c.Input.Next(pt, e.Time)
+		pressure, real := c.Input.Next(pt, e.Time)
+		c.stylusStrokeReal = c.stylusStrokeReal || real && e.Source != pointer.Touch
 		c.engine.Add(pt, pressure, 0.6/c.scale, e.Time)
 		c.inkT = e.Time
 		c.liveAt, c.liveStale = pt, true
+		c.inkPreviewID, c.inkPreviewEligible = e.PointerID, real && e.Source != pointer.Touch
 	case gShape:
 		if e.Modifiers.Contain(key.ModShift) { // square / circle / 45° line
 			pt = ink.Constrain(c.ShapeKind, c.gStart, pt)
@@ -285,21 +286,23 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 				c.live.Widths = append(c.live.Widths, c.live.Widths[0])
 			}
 		}
-		c.History.Do(c.Doc, &document.AddItem{Page: c.gPage, Layer: c.gPage.TopLayer(), Item: c.live})
+		c.History.Do(c.Doc, &document.AddItem{Page: c.gPage, Layer: c.gPage.WritingLayer(), Item: c.live})
 		c.appendItem(c.gPage, c.live)
-		stats.Count("stroke")
-		if c.live.Tool == document.ToolHighlighter {
-			stats.Count("highlight")
-		} else if int(c.PenStyle) < len(ink.StyleNames) {
-			stats.Count("pen." + ink.StyleNames[c.PenStyle])
+		if c.stylusStrokeReal && c.OnStylusStroke != nil && e.Kind == pointer.Release &&
+			e.Source != pointer.Touch && c.view.X > 0 && c.zoom == nil {
+			start := c.toScreen(c.gPage, c.gStart)
+			d := e.Position.Sub(start)
+			if d.X*d.X+d.Y*d.Y >= 36 {
+				c.OnStylusStroke(start.X/float32(c.view.X), e.Position.X/float32(c.view.X), gtx.Now)
+			}
 		}
+		c.stylusStrokeReal = false
 	case gShape:
 		if d := c.gLast.Sub(c.gStart); d.X*d.X+d.Y*d.Y > 1 {
-			c.History.Do(c.Doc, &document.AddItem{Page: c.gPage, Layer: c.gPage.TopLayer(), Item: c.live})
+			c.History.Do(c.Doc, &document.AddItem{Page: c.gPage, Layer: c.gPage.WritingLayer(), Item: c.live})
 			c.appendItem(c.gPage, c.live)
-			stats.Count("shape")
 			// Select it, so it can be resized, bent or restyled right away.
-			c.sel = newSelection(c.gPage, []selItem{{c.gPage.TopLayer(), c.live}})
+			c.sel = newSelection(c.gPage, []selItem{{c.gPage.WritingLayer(), c.live}})
 		}
 	case gBend:
 		c.finishBend()
@@ -308,16 +311,12 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 	case gErase:
 		if len(c.erased) > 0 {
 			c.History.Push(c.Doc, c.erased) // already applied while dragging
-			stats.Count("erase")
 		}
 		c.erased = nil
 	case gLaser:
 		c.lasers[len(c.lasers)-1].end = c.now
 	case gLasso:
 		c.selectLasso(c.gPage, c.lasso)
-		if c.sel != nil {
-			stats.Count("lasso")
-		}
 	case gMove, gScale, gStretch, gRotate:
 		c.bake()
 	case gCrop:
@@ -346,8 +345,16 @@ func (c *Canvas) refreshLive() {
 
 // checkHold implements "draw and hold": keeping the pen still for a
 // moment at the end of a stroke snaps it to a clean shape.
+// SnapHoldEnabled leaves the Pen's shape preference independent of highlighter modes.
+func (c *Canvas) SnapHoldEnabled() bool {
+	if c.Tool == Highlighter && c.HighlightHoldMode != 0 {
+		return c.HighlightHoldMode == 2
+	}
+	return c.SnapShapes
+}
+
 func (c *Canvas) checkHold(gtx layout.Context) {
-	if c.gesture != gInk || c.snapped || !c.SnapShapes || len(c.engine.Points) < 5 {
+	if c.gesture != gInk || c.snapped || !c.SnapHoldEnabled() || len(c.engine.Points) < 5 {
 		return
 	}
 	if wait := c.lastMove.Add(holdSnap); gtx.Now.Before(wait) {
@@ -356,7 +363,7 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 	}
 	kind, pts := ink.Recognize(c.engine.Points)
 	c.lastMove = gtx.Now.Add(holdSnap) // don't retry every frame
-	if kind == ink.NoShape {
+	if kind == ink.NoShape || (c.Tool == Highlighter && c.HighlightHoldMode == 2 && kind != ink.Line) {
 		return
 	}
 	c.live.Points, c.snapped = pts, true
@@ -763,6 +770,9 @@ func (c *Canvas) selectLasso(page *document.Page, poly []f32.Point) {
 		// A tapped shape carries its label along.
 		if s, ok := items[0].item.(*document.Stroke); ok && closedOutline(s) {
 			for _, l := range page.Layers {
+				if l.Hidden {
+					continue
+				}
 				for _, it := range l.Items {
 					if r, ok := it.(*document.RawElement); ok && r.Name == "text" {
 						if b, ok := document.ItemBounds(r); ok && pointInPoly(b.Min.Add(b.Max).Mul(0.5), s.Points) {
@@ -955,7 +965,7 @@ func (c *Canvas) Paste() {
 		c.bake()
 	}
 	m := f32.AffineId().Offset(f32.Pt(14, 14))
-	layer := page.TopLayer()
+	layer := page.WritingLayer()
 	var batch document.Batch
 	var items []selItem
 	regroup := map[string]string{} // a pasted copy is a new group, not the original's
@@ -1029,7 +1039,7 @@ type textEdit struct {
 }
 
 func (c *Canvas) startText(page *document.Page, pt f32.Point) {
-	te := &textEdit{page: page, size: c.TextSize, color: c.PenColor, layer: page.TopLayer(), focus: true,
+	te := &textEdit{page: page, size: c.TextSize, color: c.PenColor, layer: page.WritingLayer(), focus: true,
 		family: c.TextFont, bold: c.TextBold, italic: c.TextItalic}
 	for li := len(page.Layers) - 1; li >= 0 && te.old == nil; li-- {
 		l := page.Layers[li]
@@ -1113,14 +1123,22 @@ func (c *Canvas) commitText() {
 	if te == nil {
 		return
 	}
-	txt := strings.TrimRight(c.editor.Text(), " \n")
-	fontAttr := FontAttr(te.family, te.bold, te.italic)
 	if te.old != nil {
 		delete(c.skip, te.old)
 		te.page.Touch()
+	}
+	if cmd := te.command(c.editor.Text(), te.page, te.layer); cmd != nil {
+		c.History.Do(c.Doc, cmd)
+	}
+}
+
+func (te *textEdit) command(text string, page *document.Page, layer *document.Layer) document.Command {
+	txt := strings.TrimRight(text, " \n")
+	fontAttr := FontAttr(te.family, te.bold, te.italic)
+	if te.old != nil {
 		o := te.old
 		if txt == o.Text() && fontAttr == o.Attr("font") && te.size == o.Float("size") && te.color == o.Color() {
-			return
+			return nil
 		}
 		var repl []document.Item
 		if txt != "" {
@@ -1140,8 +1158,7 @@ func (c *Canvas) commitText() {
 			}
 			repl = append(repl, n)
 		}
-		c.History.Do(c.Doc, &document.Splice{Page: te.page, Layer: te.layer, Old: te.old, New: repl})
-		return
+		return &document.Splice{Page: page, Layer: layer, Old: te.old, New: repl}
 	}
 	if txt != "" {
 		pos := te.pos
@@ -1160,19 +1177,15 @@ func (c *Canvas) commitText() {
 		if te.centered {
 			el.SetAttr("inkWidth", document.FormatNum(te.boxW))
 		}
-		c.History.Do(c.Doc, &document.AddItem{Page: te.page, Layer: te.layer, Item: el})
-		stats.Count("text")
+		return &document.AddItem{Page: page, Layer: layer, Item: el}
 	}
+	return nil
 }
 
 func (c *Canvas) layoutEditor(gtx layout.Context) {
 	te := c.editing
 	if te == nil || c.Theme == nil {
 		return
-	}
-	if n := c.editor.Len(); n != c.typed { // typing counts as use
-		c.typed = n
-		stats.Active(gtx.Now)
 	}
 	for {
 		ev, ok := gtx.Event(key.Filter{Focus: &c.editor, Name: key.NameEscape})

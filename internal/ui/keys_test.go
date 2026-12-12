@@ -90,8 +90,7 @@ func newKeyApp(t testing.TB, doc *document.Document) *keyApp {
 	in := inp.NewProvider()
 	cfg := settings.Default()
 	cfg.TourDone = true
-	cfg.AccountIntroDone = true // its card would cover Home
-	cfg.SearchIntroDone = true  // so would this one
+	cfg.SearchIntroDone = true // the intro card would cover Home
 	a := &App{th: th, doc: doc, hist: hist, in: in, cv: canvas.New(doc, hist, in, th),
 		cfg: cfg, penPicker: newColorPicker(), paperPicker: newColorPicker(), fillPicker: newColorPicker()}
 	k := &keyApp{App: a}
@@ -226,6 +225,7 @@ func TestRecordingAKey(t *testing.T) {
 }
 
 func TestHomeTourFirstLaunchOnly(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	k := newKeyApp(t, document.New()) // fresh settings in a temporary home
 	k.cfg.TourDone = false
 	k.home = true
@@ -239,7 +239,7 @@ func TestHomeTourFirstLaunchOnly(t *testing.T) {
 		t.Fatal("⌘N left Home during the tour")
 	}
 	k.press(0, key.NameReturn)
-	if k.tourUI.step != 1 || !k.tourUI.steps[1].folder {
+	if k.tourUI.step != 1 || k.tourUI.steps[1].folder == touchUI {
 		t.Fatalf("Return: step %d", k.tourUI.step)
 	}
 	// The folder step's Skip (its Next) keeps the folder and goes on.

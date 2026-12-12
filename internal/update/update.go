@@ -1,10 +1,4 @@
-// Package update finds out whether a newer dot! has been released.
-//
-// It asks GitHub for the latest release of dot! (a public page: only the
-// version number, its link and its downloads are read; nothing about the
-// user is sent, and the client names itself just "dot-app"). On a Mac the
-// new version can be downloaded and put in place of this one when the app
-// quits (see install_darwin.go); elsewhere the app links to the release.
+// Package update checks for Android tablet releases of this fork.
 package update
 
 import (
@@ -18,7 +12,7 @@ import (
 )
 
 // Version is this build's version. Release builds set it with
-// -ldflags "-X dot/internal/update.Version=0.7.0" (see scripts/).
+// -ldflags "-X dot/internal/update.Version=0.7.0" (see android_tab/build.sh).
 var Version = devVersion
 
 // devVersion is the version of a build that didn't set one (go run, tests).
@@ -31,7 +25,7 @@ func Released() bool { return Version != devVersion }
 const latestURL = releasesURL + "/latest"
 
 // releasesURL lists dot!'s releases.
-const releasesURL = "https://api.github.com/repos/anikchand461/dot/releases"
+const releasesURL = "https://api.github.com/repos/ankitchanki/dot-for-tablet/releases"
 
 // Release is a published version.
 type Release struct {
@@ -42,7 +36,7 @@ type Release struct {
 
 // Asset is one downloadable file of a release.
 type Asset struct {
-	Name   string // "dot-macos-apple-silicon.dmg"
+	Name   string // "dot-android-tab.apk"
 	URL    string // where to download it
 	Digest string // "sha256:…", when GitHub gives one
 	Size   int64

@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"strings"
+	"unicode/utf16"
 
 	"gioui.org/f32"
 
@@ -41,6 +42,9 @@ func PDFQuality(w io.Writer, d *document.Document, q Quality) error {
 	pw.handFonts = map[string]string{}
 	for _, p := range d.Pages {
 		for _, l := range p.Layers {
+			if l.Hidden {
+				continue
+			}
 			for _, it := range l.Items {
 				e, ok := it.(*document.RawElement)
 				if !ok || e.Name != "text" {
@@ -419,6 +423,17 @@ func linkAnnots(p *document.Page, pages []*document.Page, pids []int) string {
 			continue
 		}
 		for _, it := range l.Items {
+			if note, ok := it.(*document.RawElement); ok && note.Name == document.StickyName && p.Background.Type == "pdf" {
+				pos := document.StickyPosition(note, p)
+				fmt.Fprintf(&b, " << /Type /Annot /Subtype /Text /Rect [%s %s %s %s] /C [%s] /Name /Note /Contents <FEFF",
+					f(pos.X), f(max(0, p.Height-pos.Y-document.StickySize)), f(min(p.Width, pos.X+document.StickySize)), f(p.Height-pos.Y),
+					rgb(document.StickyColor(document.StickyColorIndex(note))))
+				for _, c := range utf16.Encode([]rune(note.Text())) {
+					fmt.Fprintf(&b, "%04X", c)
+				}
+				b.WriteString("> >>")
+				continue
+			}
 			link := document.LinkOf(it)
 			r, ok := document.ItemBounds(it)
 			if link == "" || !ok {

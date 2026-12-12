@@ -320,6 +320,10 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 	@Override protected boolean dispatchHoverEvent(MotionEvent event) {
 		if (!accessManager.isTouchExplorationEnabled()) {
+			if (nhandle != 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
+				dispatchMotionEvent(event);
+				return true;
+			}
 			return super.dispatchHoverEvent(event);
 		}
 		switch (event.getAction()) {
@@ -403,13 +407,15 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 			}
 		}
 		int act = event.getActionMasked();
+		boolean hovering = act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_HOVER_MOVE ||
+				act == MotionEvent.ACTION_HOVER_EXIT;
 		int idx = event.getActionIndex();
 		for (int i = 0; i < event.getPointerCount(); i++) {
 			int pact = event.ACTION_MOVE;
 			if (i == idx) {
 				pact = act;
 			}
-			if (isPen(event.getToolType(i))) {
+			if (!hovering && isPen(event.getToolType(i))) {
 				onStylus(event.getPressure(i), event.getAxisValue(MotionEvent.AXIS_TILT, i),
 						event.getAxisValue(MotionEvent.AXIS_ORIENTATION, i), event.getEventTime(),
 						isEraser(event, i));

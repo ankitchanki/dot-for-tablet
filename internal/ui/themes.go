@@ -27,7 +27,7 @@ func (a *App) toggleTheme() {
 
 // Light and dark themes. Every screen draws with the colours below
 // (cText, cardBG, …), read fresh each frame, so switching the theme
-// changes the whole app at once: Home, Analytics, the toolbar, panels,
+// changes the whole app at once: Home, the toolbar, panels,
 // dialogs, the desk around the pages. Paper keeps the colour it was given.
 
 type palette struct {

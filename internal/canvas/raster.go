@@ -133,10 +133,21 @@ func (c *Canvas) pageRaster(p *document.Page, scale float32) (paint.ImageOp, ima
 	}
 	fresh := e.ver == p.Version && e.size.X > 0 && e.w >= w
 	if !fresh && !e.pending && c.now.Sub(e.changedAt) >= rasterPause {
-		e.pending = true
-		raster.jobs <- rasterJob{key: p, snap: p.Snapshot(), ver: p.Version, w: w}
+		e.pending = queueRaster(raster.jobs, p, w)
 	}
 	return e.img, e.size, fresh, e.changedAt.Add(rasterPause)
+}
+
+// queueRaster is called with raster locked. The worker needs that same
+// lock to finish its current job, so a full queue must not stall a tablet
+// frame. All producers hold the lock: capacity cannot decrease between
+// the check and send. Fall back to vectors and retry on the next wake.
+func queueRaster(jobs chan rasterJob, p *document.Page, w int) bool {
+	if tabletScroll && len(jobs) == cap(jobs) {
+		return false
+	}
+	jobs <- rasterJob{key: p, snap: p.Snapshot(), ver: p.Version, w: w}
+	return true
 }
 
 // evictRasters drops pictures not shown for a while.

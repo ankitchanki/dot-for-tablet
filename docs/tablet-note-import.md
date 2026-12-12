@@ -1,20 +1,16 @@
-# Import readable notes on Dot for Tablet
+# Import notes on Dot for Tablet
 
-Choose **Home → Open / Import…** or **Open…** in a notebook, then select a
-UTF-8 .md, .markdown, .html or .htm file in Android Files. The picker
-admits generic, plain text, Markdown and HTML MIME types because different
-storage providers label the same file differently. The filename must keep
-its extension. Files larger than 1 MiB or over 300 formatted pages are
-rejected rather than cut short.
+Use **Home → Import**, **More → Open…**, or Android Files → **Open with Dot**.
+Keep the original file extension. The source stays untouched.
 
-Dot creates a separate notebook in your selected notebook format, numbered
-when a name already exists. The source stays untouched. Use the Text tool to
-edit a paragraph, heading or code block. Long paragraphs continue on another
-A4 page as a new editable block.
+- **HTML** opens as a read-only formatted document, keeping self-contained
+  colors, tables and static charts. It does not run scripts or load remote
+  resources. Files must be UTF-8 and at most 8 MiB. [HTML details](tablet-html-reader.md)
+- **Markdown and plain text** import into a separate editable notebook.
+  Headings, lists, tables and preformatted code display as notes rather than
+  raw markup; not every inline style is preserved. The editable route is
+  limited to 1 MiB and 300 pages.
+- **PDF** opens in the annotation reader. A first open fits the screen; reopen
+  restores the last saved reading position.
 
-Markdown is read as formatted text, not source. Headings, lists, paragraph
-breaks, table rows, link labels and preformatted code are kept. Inline
-emphasis becomes plain text. Static HTML becomes text, not a browser view:
-no styles, scripts, link targets, pictures or remote resources are loaded.
-Pages that rely on JavaScript for their content may contain no importable
-text. This is not a lossless webpage or Markdown round trip.
+Export typed notebook notes as Markdown or HTML from the reader menu.

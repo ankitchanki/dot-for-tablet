@@ -88,7 +88,7 @@ func logoMarkOutlined(gtx C, h int) D {
 var githubPNG []byte
 
 // RepoURL is dot!'s source code and downloads.
-const RepoURL = "https://github.com/anikchand461/dot"
+const RepoURL = "https://github.com/ankitchanki/dot-for-tablet"
 
 var github struct {
 	once   sync.Once

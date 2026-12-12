@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -16,16 +15,14 @@ import (
 	"time"
 
 	"gioui.org/f32"
-	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 
-	"dot/internal/account"
 	"dot/internal/document"
+	"dot/internal/idletrim"
 	"dot/internal/marks"
 	"dot/internal/settings"
-	"dot/internal/stats"
 	"dot/internal/trash"
 )
 
@@ -49,8 +46,9 @@ type noteInfo struct {
 }
 
 type homeState struct {
-	notes []*noteInfo // the open folder's notebooks and PDFs
-	all   []*noteInfo // every one under the notebook folder (for search)
+	saving bool        // waiting for the active notebook before exposing the library
+	notes  []*noteInfo // the open folder's notebooks and PDFs
+	all    []*noteInfo // every one under the notebook folder (for search)
 	// dir is the folder being looked at ("" for the notebook folder
 	// itself); folders are the folders in it.
 	dir     string
@@ -76,28 +74,19 @@ type homeState struct {
 	confirmYes, confirmNo, dimmer               widget.Clickable
 	sortRecent, sortName                        widget.Clickable
 	keysBtn                                     widget.Clickable // Keyboard shortcuts
-	statsBtn                                    widget.Clickable // Analytics
 	themeBtn                                    widget.Clickable // light / dark
 	updateBtn                                   widget.Clickable // "Update to 0.7.0"
-	chipToday, chipStreak, chipBadges           widget.Clickable // the greeting's chips: open Analytics
 	avatarBtn, avatarAway                       widget.Clickable // the profile picture, and outside its menu
 	avatarMenu                                  bool
 	avChange, avRemove                          widget.Clickable
-	avSignIn, avSignOut, avCancel               widget.Clickable // the account (beside GitHub)
-	boardBtn                                    widget.Clickable // Leaderboard
-	profiles                                    profileBtns      // windows for other accounts
-	introOK, introSignIn, introDim              widget.Clickable // the account intro card
-	searchOK, searchTry, searchDim              widget.Clickable // the search intro card
-	whatsNew                                    whatsNewUI       // the What's new card
-	sum                                         stats.Summary    // for the greeting, read every few seconds
-	news                                        stats.News       // new in Analytics since it was last opened
-	chipNews                                    widget.Clickable
-	badges                                      int
-	sumAt                                       time.Time
+	searchOK, searchTry, searchDim              widget.Clickable           // the search intro card
+	whatsNew                                    whatsNewUI                 // the What's new card
 	geo                                         map[string]image.Rectangle // where things are, for the tour
 	navNotes, navTemplates, navSettings         widget.Clickable           // the sidebar's pages
 	page                                        string                     // what homeShow last drew, and since when
 	pageAt                                      time.Time
+	continueBtn                                 widget.Clickable
+	continuePath                                string
 	gallery                                     bool // the Templates page is showing
 	sideList                                    widget.List
 	byName                                      bool
@@ -111,21 +100,84 @@ type homeState struct {
 }
 
 // goHome shows the Home page (saving the open note first).
-func (a *App) goHome() {
-	if a.doc.Dirty && !isEmpty(a.doc) {
-		a.saveNow(a.savePath())
+func (a *App) goHome() { a.goHomeThen(nil) }
+
+// Never expose a stale card to reopen, rename or delete while its save is
+// outstanding. A compound navigation (e.g. Templates in the palette) must
+// also wait for a successful save.
+func (a *App) goHomeThen(then func(*App)) {
+	if a.pageNotesParent != nil {
+		a.pageNotesParent.closePageNotes()
+		return
 	}
-	a.home = true
-	a.leavePages()
-	a.dropFind()
-	a.showMenu, a.showStyle, a.showSetup = false, false, false
-	a.scanNotes()
+	if a.homeUI.saving || !a.closePageNotes() {
+		return
+	}
+	show := func() {
+		a.rememberPDF(nil)
+		a.resetExport()
+		a.home = true
+		a.studyLinks.reset()
+		a.leavePages()
+		a.dropFind()
+		a.showMenu, a.showStyle, a.showSetup = false, false, false
+		a.scanNotes()
+		if then != nil {
+			then(a)
+		}
+	}
+	// Text remains in the editor until committed. A named notebook can
+	// also be intentionally empty after deleting its final item.
+	if touchUI && !a.home && a.cv != nil {
+		a.cv.FinishText()
+		a.finishPDFSticky(true)
+	}
+	if !a.doc.Dirty || ((!touchUI || a.path == "") && isEmpty(a.doc)) {
+		show()
+		return
+	}
+	// Keep close, split-view and first-save semantics. For an existing
+	// tablet notebook, only take the snapshot on the frame goroutine:
+	// rendering a thumbnail and packing an embedded PDF can take many frames.
+	if !touchUI || a.path == "" || a.home || a.pane != nil || a.isPane || a.loading != "" {
+		a.saveNow(a.savePath())
+		show()
+		return
+	}
+	doc, path := a.doc, a.path
+	snap, save := doc.Snapshot(), reserveNotebookSave(path)
+	a.homeUI.saving = true
+	a.async(func() func() {
+		start := diagnosticFrameMark()
+		err := save(snap)
+		diagnosticHomeSave(start, err != nil)
+		return func() {
+			a.homeUI.saving = false
+			// A late import or a newer save owns its own navigation.
+			if a.doc != doc || a.path != path || a.loading != "" || err == errSaveSuperseded ||
+				(!doc.Dirty && doc.Edits != snap.Edits) {
+				return
+			}
+			a.savedUpTo(path, err, "", snap.Edits)
+			if err != nil {
+				return // stay in the notebook with the original edits and error
+			}
+			if doc.Dirty {
+				a.notify("Notebook changed while saving · tap Home again")
+				return
+			}
+			show()
+		}
+	})
 }
 
 // leaveHome returns to the open note (if there is one worth returning to).
 func (a *App) leaveHome() { a.home = false }
 
 func isEmpty(d *document.Document) bool {
+	if len(d.RecallCards) != 0 {
+		return false
+	}
 	for _, p := range d.Pages {
 		for _, l := range p.Layers {
 			if len(l.Items) > 0 {
@@ -209,7 +261,7 @@ func (a *App) scanNotes() {
 			for _, f := range files {
 				n := h.cache[f.path]
 				if n == nil || !n.mod.Equal(f.mod) {
-					n = &noteInfo{path: f.path, mod: f.mod,
+					n = &noteInfo{path: f.path, mod: f.mod, loaded: isStyledHTMLPath(f.path),
 						name: strings.TrimSuffix(filepath.Base(f.path), filepath.Ext(f.path))}
 					h.cache[f.path] = n
 				}
@@ -254,8 +306,9 @@ func (a *App) loadThumbs(gen int64, todo []*noteInfo) {
 			}
 			a.redraw()
 		}
-		a.results <- a.recordLibrary // the library's size, for the badges
-		if heavy {
+		if heavy && touchUI {
+			idletrim.Request()
+		} else if heavy {
 			// Reading whole notebooks left a lot of garbage: give it back
 			// to the system now rather than keeping it around.
 			debug.FreeOSMemory()
@@ -283,10 +336,14 @@ func (a *App) homeClicks(gtx C) {
 		a.openSettings()
 	}
 	a.folderClicks(gtx)
-	a.noteMenuClicks(gtx)
-	a.tagClicks(gtx)
-	if h.statsBtn.Clicked(gtx) || h.chipNews.Clicked(gtx) || h.chipToday.Clicked(gtx) || h.chipStreak.Clicked(gtx) || h.chipBadges.Clicked(gtx) {
-		a.openStats()
+	// Settings replaces the grid. Don't poll each hidden notebook's
+	// click, long-press, pin and tag handlers on every swipe frame.
+	// Keep an existing gesture or editor alive until it settles.
+	hiddenGrid := touchUI && a.settingsUI.on && h.hold.n == nil && h.noteMenu.path == "" &&
+		h.tagEdit.path == "" && h.renaming == nil && h.confirmDelete == nil
+	if !hiddenGrid {
+		a.noteMenuClicks(gtx)
+		a.tagClicks(gtx)
 	}
 	if h.themeBtn.Clicked(gtx) {
 		a.toggleTheme()
@@ -308,20 +365,12 @@ func (a *App) homeClicks(gtx C) {
 	}
 	if h.avRemove.Clicked(gtx) {
 		h.avatarMenu = false
-		if _, in := account.Current(); in {
-			a.useGooglePicture()
-		} else {
-			removeAvatar()
-		}
+		removeAvatar()
 	}
-	a.accountClicks(gtx)
-	a.profileClicks(gtx)
-	a.accountIntroClicks(gtx)
 	a.searchIntroClicks(gtx)
 	a.whatsNewClicks(gtx)
 	if h.newBtn.Clicked(gtx) {
 		a.setDocument(newFromDefaults(a.cfg), "")
-		stats.Count("notebook.new")
 		a.home = false
 		a.notify("New notebook")
 	}
@@ -333,6 +382,13 @@ func (a *App) homeClicks(gtx C) {
 	}
 	if h.folderBtn.Clicked(gtx) {
 		a.chooseSaveFolder()
+	}
+	if touchUI && h.continueBtn.Clicked(gtx) && h.continuePath != "" {
+		if h.continuePath == a.path {
+			a.leaveHome()
+		} else {
+			a.openAsync(h.continuePath, nil)
+		}
 	}
 	if h.backBtn.Clicked(gtx) {
 		a.leaveHome()
@@ -374,6 +430,9 @@ func (a *App) homeClicks(gtx C) {
 			}
 		}
 	}
+	if hiddenGrid {
+		return
+	}
 	for _, n := range h.all { // the search shows every folder's
 		if n.renameBtn.Clicked(gtx) {
 			h.renaming, h.renameFocus = n, true
@@ -389,13 +448,9 @@ func (a *App) homeClicks(gtx C) {
 		}
 	}
 	for _, n := range h.all {
-		if c, ok := n.click.Update(gtx); ok {
+		if _, ok := n.click.Update(gtx); ok {
 			if h.hold.fired == n { // the long press opened its menu: lifting the finger doesn't open it
 				h.hold.fired = nil
-				continue
-			}
-			if runtime.GOOS == "darwin" && c.Modifiers.Contain(key.ModCtrl) { // a right click there
-				a.openNoteMenu(n)
 				continue
 			}
 			if h.renaming != nil {
@@ -441,8 +496,14 @@ func (a *App) renameNote(n *noteInfo, name string) {
 	}
 	ext := filepath.Ext(n.path)
 	dst := filepath.Join(filepath.Dir(n.path), name+ext)
-	if _, err := os.Stat(dst); err == nil && !strings.EqualFold(dst, n.path) {
-		a.notify("A notebook called “" + name + "” already exists")
+	if targetInfo, err := os.Lstat(dst); err == nil {
+		sourceInfo, sourceErr := os.Lstat(n.path)
+		if sourceErr != nil || !strings.EqualFold(dst, n.path) || !os.SameFile(targetInfo, sourceInfo) {
+			a.notify("A notebook called “" + name + "” already exists")
+			return
+		}
+	} else if !os.IsNotExist(err) {
+		a.notify("Couldn't check the new notebook name")
 		return
 	}
 	if err := os.Rename(n.path, dst); err != nil {
@@ -479,6 +540,9 @@ func (a *App) trashNote(n *noteInfo) {
 	if _, err := os.Stat(n.path + ".bg.pdf"); err == nil {
 		trash.Move(n.path + ".bg.pdf")
 	}
+	if touchUI && marks.Of(n.path).View != (marks.PDFView{}) {
+		a.marked(marks.SetPDFView(n.path, marks.PDFView{}))
+	}
 	h := &a.homeUI
 	delete(h.cache, n.path)
 	for i, m := range h.notes {
@@ -512,6 +576,9 @@ type folderInfo struct {
 
 // isHomeFile reports whether Home lists the file: notebooks and PDFs.
 func isHomeFile(p string) bool {
+	if isStyledHTMLPath(p) {
+		return true
+	}
 	switch strings.ToLower(filepath.Ext(p)) {
 	case ".dott", ".ink", ".xopp", ".xoj", ".pdf":
 		return true
@@ -519,8 +586,8 @@ func isHomeFile(p string) bool {
 	return false
 }
 
-// skipFolder: hidden folders, and the app's own (recap pictures).
-func skipFolder(name string) bool { return strings.HasPrefix(name, ".") || name == "Recaps" }
+// skipFolder omits hidden folders.
+func skipFolder(name string) bool { return strings.HasPrefix(name, ".") }
 
 // homeDir is the folder Home is showing.
 func (a *App) homeDir() string {
@@ -546,7 +613,7 @@ func (a *App) openFolder(path string) {
 }
 
 // How often Home looks for changes made outside dot! (a notebook added,
-// renamed, moved or deleted in Finder / Explorer, or a new folder).
+// renamed, moved or deleted in storage, or a new folder).
 const folderWatch = 3 * time.Second
 
 // watchFolder tells the watcher which folder Home shows. The looking is
@@ -633,6 +700,12 @@ func (a *App) dropHome() {
 
 // freeSoon gives freed memory back to the system after a moment.
 func freeSoon() {
+	if touchUI {
+		// Opening a PDF often leads straight into a scroll, not an idle
+		// screen. Don't force a full collection two seconds into it.
+		idletrim.Request()
+		return
+	}
 	go func() {
 		time.Sleep(2 * time.Second)
 		debug.FreeOSMemory()

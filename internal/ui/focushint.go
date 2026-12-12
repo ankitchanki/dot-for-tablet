@@ -18,7 +18,7 @@ import (
 // The focus-mode hint: whenever a notebook opens in the editor (a new
 // one, a template, a PDF, or one from Home), "Press F for focus mode"
 // shows at the bottom for a few seconds. Focus mode hides the panels,
-// and badges, level-ups and other pop-ups wait until it ends.
+// and update announcements wait until it ends.
 
 const (
 	focusHintFor  = 4 * time.Second
@@ -97,7 +97,7 @@ func (a *App) focusHintCard(gtx C) D {
 						}),
 						layout.Rigid(func(gtx C) D {
 							return layout.Inset{Top: 2}.Layout(gtx, func(gtx C) D {
-								return a.text(gtx, "No badges or pop-ups while you write", cMuted, 14)
+								return a.text(gtx, "Keep your page in view while you write", cMuted, 14)
 							})
 						}),
 					)

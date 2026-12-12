@@ -29,9 +29,9 @@ type penDockGuideState struct {
 var guideReplay = iconGlyph(icons.AVReplay)
 
 var penDockSteps = [...]string{
-	"Tap the three dots to open the dock.",
-	"Choose Pen to write. Tap it again for colours and width.",
-	"Use Highlighter to mark a line.",
+	"Tap the three dots to open PenDock. Drag its grip to change sides.",
+	"Tap Pen again for the edge wheel. Tap an icon for more choices.",
+	"Swipe the arc to browse. Use Highlighter to mark a line.",
 	"Choose Eraser to remove ink.",
 	"Undo restores the erased stroke.",
 	"Redo applies the erasure again.",

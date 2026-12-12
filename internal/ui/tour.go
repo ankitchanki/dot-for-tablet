@@ -49,7 +49,7 @@ type tourStep struct {
 }
 
 var tourSteps = []tourStep{
-	{"Welcome to dot!", "A quick look around — it takes a minute. The page stays live: go ahead and scribble while we look.", nil, false, false},
+	{"Welcome to dot!", "Try writing with your stylus. Use a finger to move the page.", nil, false, false},
 	{"Your tools", "Each has a key. Tap the active tool again for its options.",
 		func(a *App) image.Rectangle { return a.tourUI.dock }, true, false},
 	{"Colour & thickness", "Colours, pen width, pen type (fountain, marker, signature, rainbow, glitter…) and pressure feel. The dropper picks a colour off the page (I). [ and ] make the line thinner or thicker.",
@@ -62,7 +62,7 @@ var tourSteps = []tourStep{
 		func(a *App) image.Rectangle { return a.tourUI.actions }, false, false},
 	{"Menu", "Your notebooks, new, open, annotate a PDF, insert pictures or PDF pages, and export (PDF with page numbers and quality options, or PNG). Notebooks save themselves every few seconds.",
 		func(a *App) image.Rectangle { return a.tourUI.menu }, false, false},
-	{"Zoom & pressure", "Pinch or ⌘-scroll to zoom, two fingers to move around. With a pen tablet, pressure is picked up automatically.",
+	{"Zoom & pressure", "Drag with one finger to move the page. Pinch with two to zoom. Write with a stylus; fingers do not add ink.",
 		func(a *App) image.Rectangle { return a.tourUI.zoom }, false, false},
 	{"You're set", "Draw and hold still to snap a shape. Home has templates — planners, Cornell notes, a whiteboard. Press F for focus mode and ? for all shortcuts. Happy writing!", nil, false, false},
 }

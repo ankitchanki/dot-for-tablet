@@ -47,8 +47,10 @@ type xAttrs struct {
 }
 
 type xLayer struct {
-	Name  string `xml:"name,attr"`
-	Items []xAny `xml:",any"`
+	Name   string `xml:"name,attr"`
+	Hidden string `xml:"inkHidden,attr"`
+	Active string `xml:"inkActive,attr"`
+	Items  []xAny `xml:",any"`
 }
 
 type xAny struct {
@@ -84,7 +86,7 @@ func Load(r io.Reader) (*Document, error) {
 			b.PDFPath = pdfFile
 		}
 		for _, xl := range xp.Layers {
-			l := &Layer{Name: xl.Name}
+			l := &Layer{Name: xl.Name, Hidden: xl.Hidden == "1", Active: xl.Active == "1"}
 			for _, it := range xl.Items {
 				if it.XMLName.Local == "stroke" {
 					if s, err := parseStroke(it); err == nil {
@@ -320,6 +322,12 @@ func Encode(w io.Writer, d *Document) error {
 			b.WriteString("<layer")
 			if l.Name != "" {
 				writeAttr(b, "name", l.Name)
+			}
+			if l.Hidden {
+				writeAttr(b, "inkHidden", "1")
+			}
+			if l.Active {
+				writeAttr(b, "inkActive", "1")
 			}
 			b.WriteString(">\n")
 			for _, it := range l.Items {

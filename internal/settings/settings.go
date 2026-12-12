@@ -61,8 +61,6 @@ type Settings struct {
 	NoUpdateCheck bool `json:",omitempty"`
 	// NoMotion turns animations off.
 	NoMotion bool `json:",omitempty"`
-	// NoBadgePops: no card for a new badge or level.
-	NoBadgePops bool `json:",omitempty"`
 	// NoFocusHint: no reminder of focus mode when a notebook opens.
 	NoFocusHint bool `json:",omitempty"`
 	// SortByName lists Home's notebooks A–Z, not newest first.
@@ -91,14 +89,18 @@ type Settings struct {
 	// KeepButtons keeps the buttons in a notebook's corners in view.
 	KeepButtons bool `json:",omitempty"`
 	// PenDock is opt-in. Only the tablet UI offers or reads this setting.
-	PenDock bool `json:",omitempty"`
+	PenDock           bool       `json:",omitempty"`
+	PenDockFollow     bool       `json:",omitempty"`
+	PenDockCirclet    bool       `json:",omitempty"`
+	LivePenPreview    bool       `json:",omitempty"`
+	PenDockEdge       string     `json:",omitempty"`
+	PenDockY          float32    `json:",omitempty"`
+	PenDockColorPins  [][4]uint8 `json:",omitempty"` // RGB pins displayed before recent colors.
+	HighlightHoldMode int        `json:",omitempty"`
 	// TourDone is set once the first-run tour is finished or skipped.
 	TourDone bool
 	// HomeTourDone: the same for Home's tour (where notebooks are kept).
 	HomeTourDone bool `json:",omitempty"`
-	// AccountIntroDone: the card explaining how Google sign-in and your
-	// progress work has been read.
-	AccountIntroDone bool `json:",omitempty"`
 	// SearchIntroDone: the card on Home saying ⌘P (Ctrl+P) searches
 	// everything has been seen.
 	SearchIntroDone bool `json:",omitempty"`
@@ -194,9 +196,6 @@ func Save(s Settings) error {
 		old := Load()
 		s.TourDone = s.TourDone || old.TourDone
 		s.HomeTourDone = s.HomeTourDone || old.HomeTourDone
-	}
-	if !s.AccountIntroDone { // likewise, once read in any window
-		s.AccountIntroDone = Load().AccountIntroDone
 	}
 	if !s.SearchIntroDone {
 		s.SearchIntroDone = Load().SearchIntroDone

@@ -22,6 +22,10 @@ type Float struct {
 	length float32
 }
 
+// SetDeferTouch commits taps on release, so scrolling over a slider
+// doesn't also change its value.
+func (f *Float) SetDeferTouch(deferTouch bool) { f.drag.DeferTouch = deferTouch }
+
 // Dragging returns whether the value is being interacted with.
 func (f *Float) Dragging() bool { return f.drag.Dragging() }
 
@@ -53,7 +57,11 @@ func (f *Float) Update(gtx layout.Context) bool {
 		if !ok {
 			break
 		}
-		if f.length > 0 && (e.Kind == pointer.Press || e.Kind == pointer.Drag) {
+		change := e.Kind == pointer.Press || e.Kind == pointer.Drag
+		if f.drag.DeferTouch && e.Source == pointer.Touch {
+			change = e.Kind == pointer.Release || e.Kind == pointer.Drag
+		}
+		if f.length > 0 && change {
 			pos := e.Position.X
 			if f.axis == layout.Vertical {
 				pos = f.length - e.Position.Y

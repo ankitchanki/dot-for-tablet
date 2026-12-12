@@ -128,5 +128,6 @@ func (c *Canvas) DropCaches() {
 	clear(c.caches)
 	pdfs.Lock()
 	delete(pdfs.shown, weak.Make(c))
+	c.pdfWarm = nil
 	pdfs.Unlock()
 }

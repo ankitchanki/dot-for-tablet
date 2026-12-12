@@ -76,3 +76,27 @@ func TestHighlighterOutline(t *testing.T) {
 		t.Fatal("outline has no chunks/joints")
 	}
 }
+
+func TestHiddenLayerOmittedFromPDFAndPDFOverlay(t *testing.T) {
+	d := sample()
+	p := d.Pages[0]
+	visible := &bytes.Buffer{}
+	if err := PDF(visible, d); err != nil {
+		t.Fatal(err)
+	}
+	baseOverlay := overlay(p, Original)
+	p.Layers = append(p.Layers, &document.Layer{Hidden: true, Items: []document.Item{document.NewText(f32.Pt(10, 20), 12, document.Black, "secret draft text")}})
+	var hidden, printed bytes.Buffer
+	if err := PDF(&hidden, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := PDF(&printed, &document.Document{Pages: []*document.Page{PrintFriendly(p)}}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(visible.Bytes(), hidden.Bytes()) || !bytes.Equal(visible.Bytes(), printed.Bytes()) {
+		t.Fatal("hidden layer changed PDF or print content")
+	}
+	if got := overlay(p, Original); len(got.Texts) != len(baseOverlay.Texts) || len(got.Lines) != len(baseOverlay.Lines) {
+		t.Fatal("hidden layer was merged into an imported PDF overlay")
+	}
+}

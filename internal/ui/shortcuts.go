@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"image"
-	"runtime"
 	"strings"
 
 	"gioui.org/io/event"
@@ -247,10 +246,7 @@ func sheetRows() []sheetRow {
 	for i := range fixedKeys {
 		rows = append(rows, sheetRow{fixed: &fixedKeys[i]})
 	}
-	mod := "⌘"
-	if runtime.GOOS != "darwin" {
-		mod = "Ctrl"
-	}
+	mod := modName()
 	rows = append(rows, sheetRow{head: "Mouse, pen & trackpad"},
 		sheetRow{info: [2]string{mod + "-scroll", "Zoom at the cursor"}},
 		sheetRow{info: [2]string{mod + "-click a link", "Open it (or click its link badge)"}})

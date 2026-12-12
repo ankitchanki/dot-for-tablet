@@ -2,21 +2,27 @@
 
 # Dot for Tablet
 
-An offline notebook and PDF workspace for Android tablets. No account or paid unlock required.
+An offline notebook and PDF workspace built only for Android tablets. No analytics, account, or paid unlock required.
 
 **[Download the ARM64 preview](https://github.com/ankitchanki/dot-for-tablet/releases)** · [Change list](android_tab/CHANGELOG.md) · [Build guide](android_tab/README.md)
 
 The preview installs alongside the original dot! app with separate storage. Keep the original installed.
 
-<img src="android_tab/screenshots/pdf-workspace.webp" alt="PDF open with optional PenDock on an Android tablet emulator" width="100%">
+<img src="android_tab/screenshots/pdf-workspace.webp" alt="Earlier Android tablet preview with PenDock open on a PDF" width="100%">
+
+<sub>Earlier Android tablet preview, captured on an emulator.</sub>
 
 ## What’s included
 
-- Write with a stylus and mark up PDFs. Keep original ink and layout in `.dott`, or export to PDF.
-- Open Markdown and HTML as editable notes, not source code. Export typed notes to either format. [Import limits](docs/tablet-note-import.md)
-- Move and lock the toolbar and Zoom controls under **Settings → Toolbar layout**. Wide layouts keep the side panels aligned.
-- Try optional **PenDock** under **Settings → Writing → PenDock → Preview**. It starts off.
-- Settings is beside the theme control. No first-run Google prompt. Adaptive themed icons and Android Predictive Back for supported Settings screens.
+- Write with a stylus and mark up PDFs. A new PDF opens fit to the screen. Reopen it at your last zoom and reading position.
+- Jump to chapters from **Pages → PDF outline** when the PDF includes bookmarks. PDFs without an outline keep the usual thumbnails.
+- Open formatted HTML offline with its colors, tables and static charts. Markdown and text import as editable notes. [Import limits](docs/tablet-note-import.md)
+- Move and lock the toolbar and Zoom controls under **Settings → Reading → Toolbar layout**. Wide layouts keep the side panels aligned.
+- Optional [PenDock](docs/tablet-pendock.md) sits flush at either edge. Swipe its icon-only rings to pick pen tools, widths, colors or presets. It starts off.
+- Add [PDF sticky notes](docs/tablet-pdf-sticky-notes.md), change their color, and drag them within a page.
+- Open a separate [writing sheet for each PDF page](docs/tablet-pdf-page-notes.md), with saved rulings and paper colour.
+- Link PDF topics to existing notes, send source-linked excerpts to the side sheet, or build revision cards from highlights. [Study tools](docs/tablet-study-tools.md)
+- Settings is beside the theme control. No Google sign-in. Adaptive themed icons and Android Predictive Back for supported Settings screens.
 
 ## Android comparison
 
@@ -27,4 +33,4 @@ The preview installs alongside the original dot! app with separate storage. Keep
 | [Squid](https://help.squidnotes.com/article/628-pdf-import) | Basic handwriting is free. PDF import is paid. |
 | [Flexcil](https://store.flexcil.com/pricing) | Free tier for basic notes and PDF annotation, with paid upgrades. |
 
-This preview was checked in an emulator and with code tests. Physical-device performance can vary. Forked from [dot! by Anik Chand](https://github.com/anikchand461/dot).
+The download above is the currently published preview. Changes on this branch may not yet be in that download. Forked from [dot! by Anik Chand](https://github.com/anikchand461/dot).

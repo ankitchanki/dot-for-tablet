@@ -37,6 +37,7 @@ func newTouchTest(t *testing.T) *touchTest {
 // touch() used it up.
 func (tt *touchTest) finger(k pointer.Kind, id pointer.ID, x, y float32, dt time.Duration) bool {
 	tt.now += dt
+	defer tt.c.flushPinch(tt.gtx) // like handleEvents, one frame per sample
 	return tt.c.touch(tt.gtx, pointer.Event{Kind: k, Source: pointer.Touch, PointerID: id, Position: f32.Pt(x, y), Time: tt.now})
 }
 
@@ -113,8 +114,8 @@ func TestTouchTapsUndoAndRedo(t *testing.T) {
 
 func TestPalmRejection(t *testing.T) {
 	tt := newTouchTest(t)
-	if tt.c.fingerWrites() != touchUI {
-		t.Fatal("before any pen, a finger should write (on a tablet)")
+	if tt.c.fingerWrites() != (touchUI && !tabletScroll) {
+		t.Fatal("wrong no-pen finger policy for this build")
 	}
 	tt.finger(pointer.Press, 9, 800, 1200, 0) // the hand comes down first
 	tt.pen(pointer.Press, 50*time.Millisecond)

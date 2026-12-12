@@ -294,16 +294,27 @@ func (a *App) tabletTopBar(gtx C, edge unit.Dp) (dock, actions image.Rectangle, 
 // ---- canvas area with floating controls ----
 
 func (a *App) canvasArea(gtx C) D {
+	defer a.pdfPageNoteIcons(gtx)
 	size := gtx.Constraints.Max
+	if touchUI {
+		a.tabletPDFMargins(gtx)
+	}
 	a.cv.Layout(scaled(gtx, 100/float32(uiScale))) // the page keeps its own size
+	if touchUI {
+		a.rememberPDF(&gtx)
+	}
+	a.pdfStickyView(gtx)
 
 	if touchUI && !a.showStyle {
 		a.styleFull = false // closed: next time the quick bar again
 	}
-	if a.showStyle && !a.quickFor() { // the quick bar leaves the page to write on
+	inactiveDockPane := touchUI && a.penDockInactive()
+	if !inactiveDockPane && a.showStyle && !a.quickFor() { // the quick bar leaves the page to write on
 		a.backdrop.Layout(gtx, func(gtx C) D { return D{Size: gtx.Constraints.Max} })
 	}
-	if touchUI && a.tabletNotebookBars(gtx) {
+	compactDock := touchUI && (inactiveDockPane || a.tabletReaderCompact(gtx))
+	if touchUI && !compactDock && a.tabletNotebookBars(gtx) {
+		at(gtx, layout.SE, layout.Inset{Bottom: 64, Right: 10}, a.penDockHideTools)
 		return D{Size: size}
 	}
 	const edge = 10
@@ -324,10 +335,10 @@ func (a *App) canvasArea(gtx C) D {
 	// a panel they control is open), keeping the page uncluttered.
 	topRight := a.cfg.KeepButtons || !touchUI && a.hoverNear(gtx, "tr", image.Rect(size.X-gtx.Dp(400), 0, size.X, gtx.Dp(actionsTop)+gtx.Dp(100))) ||
 		a.showPages || a.showSetup || a.showHelp || a.tourUI.on || a.stickerUI.on
-	bottomLeft := a.cfg.KeepButtons || !touchUI && a.hoverNear(gtx, "bl", image.Rect(0, size.Y-gtx.Dp(110), gtx.Dp(380), size.Y)) || a.showMenu
+	bottomLeft := a.cfg.KeepButtons || !touchUI && (a.hoverNear(gtx, "bl", image.Rect(0, size.Y-gtx.Dp(110), gtx.Dp(380), size.Y)) || a.showMenu)
 	// A tablet puts its top buttons on one row with the tools, when they fit.
 	oneRow, dockRect := false, image.Rectangle{}
-	if touchUI && topRight && !a.focus {
+	if touchUI && topRight && !a.focus && !compactDock {
 		if d, act, ok := a.tabletTopBar(gtx, edge); ok {
 			oneRow, dockRect, top = true, d, 64
 			a.tourUI.actions, a.actionsW = act, act.Dx()
@@ -336,7 +347,9 @@ func (a *App) canvasArea(gtx C) D {
 	rightPanels := unit.Dp(edge) // where panels on the right stand off the edge
 	a.pairedMenu = image.Rectangle{}
 	if !a.focus {
-		if topRight && !oneRow && touchUI {
+		if compactDock {
+			a.tourUI.actions = image.Rectangle{}
+		} else if topRight && !oneRow && touchUI {
 			// A tablet without room for one row: a slim column at the right.
 			rail := atRect(gtx, layout.NE, layout.Inset{Top: actionsTop, Right: edge}, a.tabletRail)
 			a.tourUI.actions = rail
@@ -356,17 +369,22 @@ func (a *App) canvasArea(gtx C) D {
 		}
 	}
 	dock := dockRect
-	if !oneRow {
+	if compactDock && !inactiveDockPane && !a.focus {
+		dock = atRect(gtx, layout.NW, layout.Inset{Top: edge, Left: edge, Right: edge}, a.penDockMiniBar)
+	} else if !compactDock && !oneRow {
 		dock = atRect(gtx, layout.N, layout.Inset{Top: edge}, a.dock)
+	}
+	if touchUI && !compactDock {
+		at(gtx, layout.SE, layout.Inset{Bottom: 64, Right: edge}, a.penDockHideTools)
 	}
 	a.tourUI.dock, a.lastDock = dock, dock
 	// The colour & thickness button comes just before the favourites.
 	sx := dock.Max.X - gtx.Dp(6) - a.favRowW
 	a.tourUI.style = image.Rect(sx-gtx.Dp(36), dock.Min.Y+gtx.Dp(4), sx, dock.Max.Y-gtx.Dp(4))
 	a.tourUI.favs = image.Rect(sx, dock.Min.Y+gtx.Dp(4), max(sx+gtx.Dp(40), dock.Max.X-gtx.Dp(6)), dock.Max.Y-gtx.Dp(4))
-	if a.showStyle && a.quickFor() {
+	if !inactiveDockPane && a.showStyle && a.quickFor() {
 		at(gtx, layout.N, layout.Inset{Top: top}, a.quickBar)
-	} else if a.showStyle {
+	} else if !inactiveDockPane && a.showStyle {
 		at(gtx, layout.N, layout.Inset{Top: top}, a.stylePanel)
 	}
 	a.findClicks(gtx)
@@ -378,22 +396,32 @@ func (a *App) canvasArea(gtx C) D {
 	if !a.focus {
 		a.tourUI.menu = atRect(gtx, layout.SW, layout.UniformInset(edge), func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(a.menuPill),
-				layout.Rigid(func(gtx C) D {
-					if !touchUI {
+				layout.Rigid(func(g C) D {
+					if compactDock {
 						return D{}
 					}
-					return layout.Inset{Left: 8}.Layout(gtx, a.cornersPill)
+					return a.menuPill(g)
 				}),
 				layout.Rigid(func(gtx C) D {
-					if !bottomLeft || touchUI { // a tablet has them in the eye's pill
+					// Only the PDF keeps the eye in page notes. Writing still
+					// has its menu and, when enabled, page navigation.
+					if touchUI && a.pageNotesParent == nil {
+						if compactDock {
+							return a.cornersPill(gtx)
+						}
+						return layout.Inset{Left: 8}.Layout(gtx, a.cornersPill)
+					}
+					if !bottomLeft {
 						return D{}
 					}
 					return layout.Inset{Left: 8}.Layout(gtx, a.pagePill)
 				}),
 			)
 		})
-		if !touchUI || a.cfg.KeepButtons { // a tablet shows zoom with the rest, from the eye button
+		if !inactiveDockPane && compactDock && (a.cfg.KeepButtons || a.cfg.TabletLayout.AlwaysZoom) {
+			dir, inset := compactReaderZoomPosition(a.cfg.TabletLayout, edge)
+			a.tourUI.zoom = atRect(gtx, dir, inset, a.zoomPill)
+		} else if !inactiveDockPane && (!touchUI || a.cfg.KeepButtons) {
 			a.tourUI.zoom = atRect(gtx, layout.SE, layout.UniformInset(edge), a.zoomPill)
 		}
 	}
@@ -404,7 +432,12 @@ func (a *App) canvasArea(gtx C) D {
 	return D{Size: size}
 }
 
-func (a *App) dock(gtx C) D { return a.dockOn(gtx, layout.Horizontal) }
+func (a *App) dock(gtx C) D {
+	if touchUI && (a.pageNotesParent != nil || a.pageNotesActive()) && gtx.Constraints.Max.X < gtx.Dp(600) {
+		return layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx C) D { return a.tabletToolStrip(gtx, layout.Horizontal) })
+	}
+	return a.dockOn(gtx, layout.Horizontal)
+}
 
 func (a *App) dockOn(gtx C, axis layout.Axis) D {
 	inset, sep := layout.Inset{Left: 2, Right: 2}, vsep
@@ -620,6 +653,9 @@ func (a *App) stylePanel(gtx C) D {
 			},
 		)
 	case canvas.Text:
+		if penTextAvailable {
+			add(a.penTextButton)
+		}
 		add("FONT", a.fontRow(&a.panelFont, &a.boldBtn, &a.italicBtn),
 			"COLOUR", colors(penPalette, cv.PenColor), "SIZE",
 			func(gtx C) D {
@@ -810,6 +846,9 @@ func (a *App) penPreview(gtx C) D {
 }
 
 func (a *App) selectionBar(gtx C) {
+	if a.recall.mode != recallOff {
+		return
+	}
 	if r, ok := a.cv.EditingRect(); ok {
 		a.floatBar(gtx, r, a.formatBar)
 		return
@@ -863,14 +902,9 @@ func (a *App) selectionBar(gtx C) {
 					return layout.Inset{Left: 4, Right: 8}.Layout(gtx, func(gtx C) D { return a.text(gtx, "Export selection", cMuted, 13) })
 				}),
 			}
-			if clipboardImages {
-				ch = append(ch, layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D { return a.chip(gtx, &a.selCopyPNG, "Copy as picture", true) })
-				}))
-			}
 			ch = append(ch,
 				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D { return a.chip(gtx, &a.selPNG, "Save PNG…", !clipboardImages) })
+					return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D { return a.chip(gtx, &a.selPNG, "Save PNG…", true) })
 				}),
 				layout.Rigid(func(gtx C) D {
 					return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D { return a.chip(gtx, &a.selSVG, "Save SVG…", false) })
@@ -884,6 +918,11 @@ func (a *App) selectionBar(gtx C) {
 		ch := []layout.FlexChild{
 			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selDelete, gDelete, false, "Delete  Del") }),
 			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selDup, gCopy, false, tip("Duplicate", actDuplicate)) }),
+		}
+		if touchUI && a.hasRecallSource() {
+			ch = append(ch, layout.Rigid(func(gtx C) D {
+				return a.recallIcon(gtx, &a.recall.fromSelection, gRecall, "Make a revision card")
+			}))
 		}
 		if a.cv.CanCrop() {
 			ch = append(ch, layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selCrop, gCrop, false, "Crop image") }))
@@ -954,6 +993,9 @@ func (a *App) pageNav(gtx C) D {
 }
 
 func (a *App) zoomPill(gtx C) D {
+	if touchUI {
+		return a.tabletZoomPill(gtx)
+	}
 	return pill(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
@@ -991,6 +1033,8 @@ func floating(gtx C, w unit.Dp) C {
 
 func (a *App) pagesPanel(gtx C) D {
 	gtx = floating(gtx, 184)
+	source := a.outlineSource()
+	a.syncOutlineSource(source)
 	if len(a.thumbClicks) != len(a.doc.Pages) {
 		a.thumbClicks = make([]widget.Clickable, len(a.doc.Pages))
 	}
@@ -1004,7 +1048,28 @@ func (a *App) pagesPanel(gtx C) D {
 				)
 			})
 		}),
+		layout.Rigid(func(gtx C) D {
+			if a.chapters.on {
+				return D{}
+			}
+			return a.outlineHeader(gtx, source)
+		}),
+		layout.Rigid(a.chapterHeader),
+		layout.Rigid(func(gtx C) D {
+			if !touchUI || a.chapters.on || a.pdfOutline.active || (source == "" && len(a.doc.RecallCards) == 0) {
+				return D{}
+			}
+			return layout.Inset{Left: 14, Right: 8, Bottom: 4}.Layout(gtx, func(g C) D {
+				return a.chip(g, &a.recall.openPages, "Revision cards", false)
+			})
+		}),
 		layout.Flexed(1, func(gtx C) D {
+			if a.chapters.on {
+				return a.chapterList(gtx)
+			}
+			if o := &a.pdfOutline; o.active && len(o.entries) > 0 {
+				return material.List(a.th, &o.list).Layout(gtx, len(o.entries), a.outlineRow)
+			}
 			return material.List(a.th, &a.thumbs).Layout(gtx, len(a.doc.Pages), a.thumb)
 		}),
 	)
@@ -1094,6 +1159,10 @@ func (a *App) setupPanel(gtx C) D {
 				layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.closeSetup, gClose, false, "Close") }),
 			)
 		},
+		title("LAYERS • THIS PAGE"),
+	}
+	ws = append(ws, a.pageLayerRows(cur)...)
+	ws = append(ws,
 		title("APPLY TO"),
 		func(gtx C) D {
 			return flow(gtx,
@@ -1211,7 +1280,7 @@ func (a *App) setupPanel(gtx C) D {
 		func(gtx C) D {
 			return a.text(gtx, "dot! opens with this page whenever you start without a document (and for "+keyLabel(actNew)+").", cMuted, 12)
 		},
-	}
+	)
 	return layout.Inset{Top: 8, Left: 16, Right: 12, Bottom: 12}.Layout(gtx, func(gtx C) D {
 		return material.List(a.th, &a.setupList).Layout(gtx, len(ws), func(gtx C, i int) D { return ws[i](gtx) })
 	})
@@ -1306,6 +1375,7 @@ func (a *App) overlayBackdrop(gtx C, dim bool) {
 func (a *App) menu(gtx C) {
 	a.overlayBackdrop(gtx, false)
 	full := gtx.Constraints.Max
+	compact := touchUI && a.tabletReaderCompact(gtx)
 	gtx.Constraints.Min = image.Point{}
 	edge := gtx.Dp(10)
 	gtx.Constraints.Max = image.Pt(max(0, min(full.X-2*edge, gtx.Dp(workspacePanelWidth))), max(0, full.Y-gtx.Dp(80)))
@@ -1324,6 +1394,11 @@ func (a *App) menu(gtx C) {
 		pos.Y = max(edge, full.Y-dims.Size.Y-gtx.Dp(62))
 		if a.home {
 			pos.Y = gtx.Dp(70)
+		} else if compact {
+			pos = image.Pt(max(edge, full.X-dims.Size.X-edge), gtx.Dp(64))
+			if a.inSplit {
+				pos.X = edge // under the compact pane menu, not across the page
+			}
 		}
 	}
 	defer op.Offset(pos).Push(gtx.Ops).Pop()
@@ -1335,7 +1410,7 @@ func (a *App) menuCard(gtx C) D {
 		g          glyph
 		label, key string
 	}{
-		{gHome, "Home · all notebooks", keyLabel(actHome)}, {gAdd, "New notebook", keyLabel(actNew)}, {gWindow, "New window", keyLabel(actNewWindow)}, {gAccount, "New window for another account", ""}, {iconGlyph(iconsFolder), "Open…", keyLabel(actOpen)}, {gPDF, "Annotate a PDF…", ""}, {iconGlyph(iconsSave), "Save", keyLabel(actSave)},
+		{gHome, "Home · all notebooks", keyLabel(actHome)}, {gAdd, "New notebook", keyLabel(actNew)}, {gWindow, "New window", keyLabel(actNewWindow)}, {iconGlyph(iconsFolder), "Open…", keyLabel(actOpen)}, {gPDF, "Annotate a PDF…", ""}, {iconGlyph(iconsSave), "Save", keyLabel(actSave)},
 		{iconGlyph(iconsSave), "Save as…", keyLabel(actSaveAs)}, {gImage, "Insert image…", pasteHint()},
 		{gPDF, "Insert PDF pages after this one…", ""}, {gImage, "Insert picture as a new page…", ""}, {gExport, "Export as PDF…", keyLabel(actExport)},
 		{gExport, "Export page as PNG…", ""}, {gHelp, "Keyboard shortcuts", keyLabel(actHelp)}, {gHelp, "Take the tour", ""},
@@ -1344,13 +1419,22 @@ func (a *App) menuCard(gtx C) D {
 	return card(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		ch := []layout.FlexChild{}
+		if touchUI && !a.home {
+			ch = append(ch, layout.Rigid(a.tabletReaderExtraActions))
+		}
+		ch = append(ch, a.studyMenuRows(gtx)...)
 		for i, it := range items {
 			i, it := i, it
 			if !menuItemShown(i) {
 				continue
 			}
 			ch = append(ch, layout.Rigid(func(gtx C) D { return a.menuRow(gtx, &a.menuItems[i], it.g, it.label, it.key) }))
-			if touchUI && i == 12 { // immediately after PDF and PNG
+			if touchUI && !a.home && i == 0 {
+				ch = append(ch, layout.Rigid(func(gtx C) D {
+					return a.menuRow(gtx, &a.recall.open, gRecall, "Revision cards", "")
+				}))
+			}
+			if touchUI && i == 11 { // immediately after PDF and PNG
 				ch = append(ch,
 					layout.Rigid(func(gtx C) D { return a.menuRow(gtx, &a.exportMD, gExport, "Export text as Markdown…", "") }),
 					layout.Rigid(func(gtx C) D { return a.menuRow(gtx, &a.exportHTML, gExport, "Export text as HTML…", "") }),
@@ -1776,9 +1860,9 @@ func (a *App) fontMenu(gtx C, dd *fontDrop, cur string) D {
 // tablet, where there's no menu bar to find things in.
 func menuItemShown(i int) bool {
 	switch i {
-	case 2, 3, 13: // new window, new window for another account, keyboard shortcuts
+	case 2, 12: // new window, keyboard shortcuts
 		return !touchUI
-	case 15: // search everything
+	case 14: // search everything
 		return touchUI
 	}
 	return true

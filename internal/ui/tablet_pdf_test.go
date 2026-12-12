@@ -26,7 +26,6 @@ import (
 func TestTabletPDFOnHomeOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("DOT_SERVER_URL", "http://127.0.0.1:9")
 	th := material.NewTheme()
 	th.Shaper = canvas.Shaper()
 	a := newApp(new(app.Window), th, nil, inp.NewProvider(), Options{})

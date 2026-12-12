@@ -1,121 +1,46 @@
-# When a release is published (made on a Mac with the macOS and Windows
-# files), this tests the Windows and Linux updater, then builds the Linux
-# versions and the Android tablet and phone apps on GitHub's Linux machines and adds
-# them to the release, so Linux and Android users can update in the app too.
-# The Android app is signed with dot!'s release key, from the secrets
-# DOT_ANDROID_KEYSTORE (base64 of the .jks) and DOT_ANDROID_KEYSTORE_PASS. Run it by hand for a release
-# with: gh workflow run release.yml -f tag=v0.15.0
-name: Release builds
-
+name: Verify Android tablet
 on:
-  release:
-    types: [published]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag, e.g. v0.15.0
-        required: true
-
+  pull_request:
+    branches: [dot-tablet]
 permissions:
-  contents: write
-
-env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  contents: read
 
 jobs:
-  test:
-    strategy:
-      matrix:
-        os: [ubuntu-22.04, windows-latest]
-    runs-on: ${{ matrix.os }}
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Updater tests
-        run: go test ./internal/update
-
-  linux:
-    needs: test
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-22.04
-          - arch: arm64
-            runner: ubuntu-22.04-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev \
-            libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev \
-            libxcursor-dev libvulkan-dev
-      - name: Build
-        run: VERSION="${TAG#v}" ./scripts/build-linux.sh
-      - name: Add to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "build/dot-linux-${{ matrix.arch }}.tar.gz" --clobber
-
-  android:
-    needs: test
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            android_tab/gogio/go.sum
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - name: Android SDK
+      - name: Install Android SDK components
         run: |
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdk" --licenses > /dev/null
-          "$sdk" "platforms;android-34" "build-tools;35.0.0" "ndk;27.2.12479018" > /dev/null
-      - name: Release key
-        env:
-          KEYSTORE: ${{ secrets.DOT_ANDROID_KEYSTORE }}
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Verify the packager and app logic
         run: |
-          mkdir -p ~/.dot-android
-          printf '%s' "$KEYSTORE" | base64 -d > ~/.dot-android/dot-release.jks
-      - name: Build
+          (cd android_tab/gogio && go test ./...)
+          go test ./internal/update ./internal/document ./internal/pdf
+      - name: Build and verify ARM64 APK locally, without release credentials
         env:
-          DOT_ANDROID_KEYSTORE_PASS: ${{ secrets.DOT_ANDROID_KEYSTORE_PASS }}
-          DOT_ANDROID_REQUIRE_KEY: "1"
-        run: ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" VERSION="${TAG#v}" ./android_tab/build.sh
-      - name: Check it's signed with dot!'s release key
+          VERSION: 0.0.1
+          ARCH: arm64
+          DOT_ANDROID_KEYSTORE: /dev/null/no-release-key
         run: |
-          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs android_tab/build/dot-android-tab.apk \
-            | grep -q "SHA-256 digest: cba6a55918d44baec06855e88a23e66daba2573e170af530b705823888145579"
-      - name: Add to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" android_tab/build/dot-android-tab.apk --clobber
-      - name: Build the phone app
-        env:
-          DOT_ANDROID_KEYSTORE_PASS: ${{ secrets.DOT_ANDROID_KEYSTORE_PASS }}
-          DOT_ANDROID_REQUIRE_KEY: "1"
-        run: ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" VERSION="${TAG#v}" ./android_mobile/build.sh
-      - name: Check the phone app is signed with dot!'s release key
-        run: |
-          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs android_mobile/build/dot-android-mobile.apk \
-            | grep -q "SHA-256 digest: cba6a55918d44baec06855e88a23e66daba2573e170af530b705823888145579"
-      - name: Add the phone app to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" android_mobile/build/dot-android-mobile.apk --clobber
+          ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" ./android_tab/build.sh
+          apk=android_tab/build/dot-android-tab.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='app.dot.tablet'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt

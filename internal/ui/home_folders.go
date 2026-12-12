@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -69,13 +68,17 @@ func (a *App) folderClicks(gtx C) {
 // homeBrowse lays out the files, below the folders if there's no sidebar
 // wide enough for them.
 func (a *App) homeBrowse(gtx C, shown []*noteInfo, query string, rail bool) D {
-	if !rail || len(a.homeUI.folders) == 0 {
+	if (!rail && !touchUI) || len(a.homeUI.folders) == 0 || touchUI && query != "" {
 		return a.homeFiles(gtx, shown, query, 0)
 	}
 	above := 0
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {
-			d := layout.Inset{Bottom: 16}.Layout(gtx, func(gtx C) D { return a.homeFolders(gtx) })
+			folders := a.homeFolders
+			if touchUI {
+				folders = a.tabletFolderGrid
+			}
+			d := layout.Inset{Bottom: 16}.Layout(gtx, folders)
 			above = d.Size.Y
 			return d
 		}),
@@ -90,17 +93,8 @@ func (a *App) homeFiles(gtx C, shown []*noteInfo, query string, above int) D {
 		a.homeUI.sel.grid = nil
 		return a.homeEmpty(gtx, query)
 	}
-	small, big := unit.Dp(140), unit.Dp(180)
-	switch a.cfg.CardSize {
-	case -1:
-		small, big = 128, 142
-	case 1:
-		small, big = 200, 250
-	}
-	minW, gap := gtx.Dp(small), gtx.Dp(18)
+	cols, w, gap := a.homeGridGeometry(gtx)
 	avail := gtx.Constraints.Max.X
-	cols := max(1, (avail+gap)/(minW+gap))
-	w := min((avail-(cols-1)*gap)/cols, gtx.Dp(big))
 	now := time.Now()
 	sel := &a.homeUI.sel
 	sel.grid = sel.grid[:0]
@@ -159,6 +153,40 @@ func (a *App) homeFiles(gtx C, shown []*noteInfo, query string, above int) D {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
+func (a *App) homeGridGeometry(gtx C) (cols, w, gap int) {
+	small, big := unit.Dp(140), unit.Dp(180)
+	switch a.cfg.CardSize {
+	case -1:
+		small, big = 128, 142
+	case 1:
+		small, big = 200, 250
+	}
+	minW, gap := gtx.Dp(small), gtx.Dp(18)
+	avail := gtx.Constraints.Max.X
+	cols = max(1, (avail+gap)/(minW+gap))
+	w = min((avail-(cols-1)*gap)/cols, gtx.Dp(big))
+	return
+}
+
+func (a *App) tabletFolderGrid(gtx C) D {
+	w := gtx.Constraints.Max.X
+	y := a.groupTitle(gtx, "Folders").Size.Y
+	cols, card, gap := a.homeGridGeometry(gtx)
+	folders := a.homeUI.folders
+	for i := 0; i < len(folders); i += cols {
+		h := 0
+		for j, f := range folders[i:min(i+cols, len(folders))] {
+			t := offset(gtx, j*(card+gap), y)
+			fg := gtx
+			fg.Constraints.Min.X, fg.Constraints.Max.X = card, card
+			h = max(h, a.folderRow(fg, f).Size.Y)
+			t.Pop()
+		}
+		y += h + gtx.Dp(8)
+	}
+	return D{Size: image.Pt(w, y)}
+}
+
 // noteGroup is the heading a notebook last changed at t goes under.
 func noteGroup(t, now time.Time) string {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
@@ -193,7 +221,11 @@ func (a *App) homePath(gtx C) D {
 		}
 		ch = append(ch, layout.Rigid(func(gtx C) D {
 			label := func(gtx C) D {
-				l := material.Body2(a.th, c.name)
+				name := c.name
+				if touchUI && i == 0 {
+					name = "Library"
+				}
+				l := material.Body2(a.th, name)
 				l.TextSize, l.Font.Weight, l.MaxLines = unit.Sp(20), font.SemiBold, 1
 				l.Color = cText
 				if !last {
@@ -240,7 +272,7 @@ func (a *App) homeFolders(gtx C) D {
 	if len(h.folders) == 0 {
 		rows = append(rows, layout.Rigid(func(gtx C) D {
 			return panel(gtx, gtx.Constraints.Max.X, func(gtx C) D {
-				return a.text(gtx, "No folders here. Make folders in "+a.fileManagerName()+" to group notebooks; they show up here.", cMuted, 12)
+				return a.text(gtx, "No folders here.", cMuted, 12)
 			})
 		}))
 	}
@@ -261,6 +293,9 @@ func (a *App) folderRow(gtx C, f *folderInfo) D {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
 						sz := gtx.Dp(32)
+						if touchUI {
+							sz = gtx.Dp(25)
+						}
 						r := image.Rectangle{Max: image.Pt(sz, sz)}
 						gradient(gtx, r, withAlpha(hueOrange, 0xd0), withAlpha(hueYellow, 0xd0), clip.UniformRRect(r, gtx.Dp(9)).Op(gtx.Ops))
 						isz := gtx.Dp(17)
@@ -270,7 +305,7 @@ func (a *App) folderRow(gtx C, f *folderInfo) D {
 						return D{Size: r.Max}
 					}),
 					layout.Flexed(1, func(gtx C) D {
-						return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx C) D {
 									l := material.Body2(a.th, f.name)
@@ -282,6 +317,9 @@ func (a *App) folderRow(gtx C, f *folderInfo) D {
 						})
 					}),
 					layout.Rigid(func(gtx C) D {
+						if touchUI {
+							return D{}
+						}
 						sz := gtx.Dp(18)
 						gRight(gtx, sz, cMuted)
 						return D{Size: image.Pt(sz, sz)}
@@ -315,15 +353,4 @@ func folderMeta(f *folderInfo) string {
 		return "Empty"
 	}
 	return strings.Join(parts, " · ")
-}
-
-// fileManagerName is what the system's file manager is called.
-func (a *App) fileManagerName() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "Finder"
-	case "windows":
-		return "File Explorer"
-	}
-	return "your file manager"
 }

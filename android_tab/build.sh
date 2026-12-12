@@ -20,7 +20,7 @@
 #   adb install -r android_tab/build/dot-android-tab.apk
 set -eu
 cd "$(dirname "$0")/.."
-VERSION=${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}
+VERSION=${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed -E 's/^v//;s/[-+].*//')}
 VERSION=${VERSION:-0.0.1}
 ARCH=${ARCH:-arm64}
 if [ -z "${ANDROID_HOME:-}" ]; then
@@ -39,11 +39,37 @@ mkdir -p android_tab/build
 # The Java helper that hands an update to Android's installer, as a jar in
 # the main package's folder (gogio adds jars it finds there to the app).
 jdir=$(mktemp -d)
-javac -nowarn --release 11 -classpath "$platform/android.jar" -d "$jdir" android_tab/java/app/dot/*.java
+set -- android_tab/java/app/dot/*.java
+tablet_tags="dottablet"
+if [ "${DOT_TABLET_PREDICTION:-0}" = 1 ]; then
+	tablet_tags="$tablet_tags,tabletinkprediction"
+fi
+if [ "${DOT_TABLET_DIAGNOSTICS:-0}" = 1 ]; then
+	set -- "$@" android_tab/debug-java/app/dot/*.java
+	tablet_tags="$tablet_tags,tabletdebug"
+fi
+# Use an opt-in build so the normal APK never bundles the OCR model or code.
+rm -f android_tab/tablet-ocr.jar
+classpath=$platform/android.jar
+if [ "${DOT_TABLET_OCR:-0}" = 1 ]; then
+	DOT_TABLET_OCR_DIR=$(cd android_tab/build && pwd)/ocr
+	export DOT_TABLET_OCR_DIR
+	DOT_TABLET_OCR_NOTICES=$(pwd)/android_tab
+	export DOT_TABLET_OCR_NOTICES
+	python3 android_tab/prepare_ocr.py "$DOT_TABLET_OCR_DIR"
+	cp "$DOT_TABLET_OCR_DIR/tess.jar" android_tab/tablet-ocr.jar
+	classpath="$classpath:$DOT_TABLET_OCR_DIR/tess.jar"
+	set -- "$@" android_tab/ocr-java/app/dot/*.java
+	tablet_tags="$tablet_tags,tabletocr"
+	trap 'rm -f android_tab/tablet-ocr.jar' EXIT
+else
+	unset DOT_TABLET_OCR_DIR DOT_TABLET_OCR_NOTICES
+fi
+javac -nowarn --release 11 -classpath "$classpath" -d "$jdir" "$@"
 jar cf android_tab/installer.jar -C "$jdir" .
 rm -rf "$jdir"
 
-# Build the shared packager. Only this tablet target opts into custom adaptive icons.
+# Build the Android packager from source.
 (cd android_tab/gogio && go build -o ../build/gogio .)
 
 # Signing.
@@ -72,7 +98,7 @@ export DOT_TABLET_TEXT_EXPORT=1
 # shellcheck disable=SC2086 # $sign is two words or none
 android_tab/build/gogio -target android -arch "$ARCH" -minsdk 28 -targetsdk 34 \
 	-name "Dot for Tablet" -appid app.dot.tablet -version "$VERSION.$code" $sign \
-	-icon android_tab/appicon.png -adaptive-res android_tab/launcher \
+	-tags "$tablet_tags" -queries io.github.ankitchanki.circlet -icon android_tab/appicon.png -adaptive-res android_tab/launcher \
 	-ldflags "-s -w -X dot/internal/update.Version=$VERSION" \
 	-o android_tab/build/dot-android-tab.apk ./android_tab
 echo "Built android_tab/build/dot-android-tab.apk ($(du -h android_tab/build/dot-android-tab.apk | cut -f1), $ARCH, v$VERSION)"

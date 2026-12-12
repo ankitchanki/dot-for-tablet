@@ -113,6 +113,9 @@ func stuckShapes(page *document.Page, s *document.Stroke) (a, b *document.Stroke
 		return nil, nil
 	}
 	for _, l := range page.Layers {
+		if l.Hidden {
+			continue
+		}
 		for _, it := range l.Items {
 			sh, ok := it.(*document.Stroke)
 			if !ok || sh == s || !connectable(sh) {
@@ -204,6 +207,9 @@ func (c *Canvas) findFollowers() {
 	}
 	s.followers = s.followers[:0]
 	for _, l := range s.page.Layers {
+		if l.Hidden {
+			continue
+		}
 		for _, it := range l.Items {
 			a, ok := it.(*document.Stroke)
 			if !ok || a.Bind == 0 || a.Locked || in[a] {
@@ -444,7 +450,7 @@ func (c *Canvas) layerOf(page *document.Page, it document.Item) *document.Layer 
 			}
 		}
 	}
-	return page.TopLayer()
+	return page.WritingLayer()
 }
 
 // drawHot outlines the shapes a connector being drawn will stick to.

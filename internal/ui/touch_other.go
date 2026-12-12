@@ -15,3 +15,6 @@ const defaultUIScale = 100
 
 // interfaceSizes are the sizes Settings offers, in %.
 var interfaceSizes = [3]int{90, 100, 115}
+
+func isStyledHTMLPath(string) bool         { return false }
+func (*App) openStyledHTML(string, func()) {}

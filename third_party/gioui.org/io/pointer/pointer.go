@@ -17,6 +17,8 @@ import (
 type Event struct {
 	Kind   Kind
 	Source Source
+	// PenHover is lifted Android stylus motion, never a contact or mouse hover.
+	PenHover bool
 	// PointerID is the id for the pointer and can be used
 	// to track a particular pointer from Press to
 	// Release. Populated for Press, Release, Move, Drag,
