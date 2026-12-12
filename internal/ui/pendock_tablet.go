@@ -9,6 +9,7 @@ import (
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
@@ -134,11 +135,15 @@ func (a *App) penDockAction(i int) {
 // At 110% (the smallest tablet scale), 44 units are 48 logical dp.
 // In a short split pane, turn the rail sideways instead of clipping it.
 func penDockPlacement(gtx C) (layout.Axis, image.Rectangle) {
+	return penDockBounds(gtx, 76)
+}
+
+func penDockBounds(gtx C, margin unit.Dp) (layout.Axis, image.Rectangle) {
 	size := gtx.Constraints.Max
 	cell := scaled(gtx, 44.0/36).Dp(36)
 	m := gtx.Dp(10)
 	axis := layout.Vertical
-	area := image.Rectangle{Min: image.Pt(m, gtx.Dp(76)), Max: image.Pt(size.X-m, size.Y-gtx.Dp(76))}
+	area := image.Rectangle{Min: image.Pt(m, gtx.Dp(margin)), Max: image.Pt(size.X-m, size.Y-gtx.Dp(margin))}
 	if area.Dy() < 6*cell+2*gtx.Dp(4) {
 		axis = layout.Horizontal
 	}
@@ -150,10 +155,14 @@ func penDockPlacement(gtx C) (layout.Axis, image.Rectangle) {
 }
 
 func (a *App) penDockView(gtx C) {
+	a.penDockIn(gtx, 76, false)
+}
+
+func (a *App) penDockIn(gtx C, margin unit.Dp, right bool) {
 	if !a.penDockAvailable(gtx) {
 		return
 	}
-	axis, area := penDockPlacement(gtx)
+	axis, area := penDockBounds(gtx, margin)
 	if area.Empty() {
 		return
 	}
@@ -193,7 +202,11 @@ func (a *App) penDockView(gtx C) {
 			return layout.Flex{Axis: axis, Alignment: layout.Middle}.Layout(gtx, parts[:end-start]...)
 		})
 	})
-	pos := area.Min.Add(layout.W.Position(bar.dims.Size, area.Size()))
+	align := layout.W
+	if right {
+		align = layout.E
+	}
+	pos := area.Min.Add(align.Position(bar.dims.Size, area.Size()))
 	if axis == layout.Horizontal {
 		pos = area.Min.Add(layout.S.Position(bar.dims.Size, area.Size()))
 	}

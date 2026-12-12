@@ -120,6 +120,7 @@ func (a *App) settingsClicks(gtx C) {
 	keep := func() { settings.Save(a.collectSettings()) }
 	if touchUI {
 		a.penDockSettingsClicks(gtx)
+		a.toolbarSettingsClicks(gtx)
 	}
 	if s.close.Clicked(gtx) || s.dimmer.Clicked(gtx) {
 		s.over = false
@@ -458,12 +459,19 @@ func (a *App) settingsView(gtx C) D {
 	if touchUI {
 		writing.rows = append(writing.rows, setting{"PenDock", "Keep pen tools and undo beside the page.", a.penDockControls})
 	}
+	toolbar := group{gSetup, "Toolbar layout", nil}
+	if touchUI {
+		toolbar.rows = a.toolbarRows()
+	}
 	// Two columns about as long as each other, or one if it's narrow.
 	column := func(groups ...group) layout.Widget {
 		return func(gtx C) D {
 			ch := make([]layout.FlexChild, 0, len(groups))
 			y := 0 // how far down the column each group starts
 			for _, g := range groups {
+				if len(g.rows) == 0 {
+					continue
+				}
 				if touchUI {
 					// Each group owns a fresh row slice and is used in just one column.
 					g.rows = slices.DeleteFunc(g.rows, func(r setting) bool { return tabletSkips[r.name] })
@@ -480,10 +488,10 @@ func (a *App) settingsView(gtx C) D {
 	all := func(gtx C) D {
 		w, gap := gtx.Constraints.Max.X, gtx.Dp(24)
 		if w < gtx.Dp(860) {
-			return column(appearance, home, notebooks, writing, notify, data, you, about)(gtx)
+			return column(appearance, home, notebooks, writing, toolbar, notify, data, you, about)(gtx)
 		}
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = 0, (w-gap)/2
-		left := column(appearance, home, notebooks, you)(gtx)
+		left := column(appearance, home, notebooks, toolbar, you)(gtx)
 		defer offset(gtx, (w+gap)/2, 0).Pop()
 		right := column(writing, notify, data, about)(gtx)
 		return D{Size: image.Pt(w, max(left.Size.Y, right.Size.Y))}

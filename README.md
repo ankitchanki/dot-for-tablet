@@ -1,42 +1,30 @@
-<p align="center">
-  <img src="android_tab/appicon.png" width="104" height="104" alt="Dot for Tablet icon">
-</p>
+<p align="center"><img src="android_tab/appicon.png" width="96" height="96" alt="Dot for Tablet icon"></p>
 
-<h1 align="center">Dot for Tablet</h1>
-<p align="center"><strong>A pen-first notebook and PDF workspace for Android tablets.</strong><br>
-Write, annotate, and import study notes without an account.</p>
+# Dot for Tablet
 
-<p align="center">
-  <a href="https://github.com/ankitchanki/dot-for-tablet/releases">Download the Android preview</a>
-  · <a href="android_tab/CHANGELOG.md">Change register</a>
-  · <a href="android_tab/README.md#build">Build from source</a>
-</p>
+An offline notebook and PDF workspace for Android tablets. No account or paid unlock required.
 
-<img src="android_tab/screenshots/pdf-workspace.webp" alt="Dot for Tablet PDF workspace with the PenDock rail" width="100%">
+**[Download the ARM64 preview](https://github.com/ankitchanki/dot-for-tablet/releases)** · [Change list](android_tab/CHANGELOG.md) · [Build guide](android_tab/README.md)
 
-## Made for a tablet
+The preview installs alongside the original dot! app with separate storage. Keep the original installed.
 
-- **Write and annotate.** Use a stylus with pressure and eraser support, annotate PDFs, and keep your notes in local `.dott` or `.xopp` files.
-- **Optional PenDock.** Open **Settings → Writing → PenDock** for Pen, Highlighter, Eraser, Undo and Redo beside the page. Tap **Preview** for the animated guide. PenDock is off by default and runs inside Dot, not as an overlay.
-- **Bring your notes.** From Home, use **Open / Import…** to open Markdown and HTML as readable, editable notes. HTML is treated as text and structure, not executed as a website.
-- **Take your notes with you.** Choose **Export text as Markdown** or **Export text as HTML** from the notebook menu. Use `.dott` to keep editing pen strokes and layout, or PDF to share their appearance.
-- **Quick Settings.** Tap the gear next to the Light/Dark theme shortcut. No Google sign-in prompt on first launch.
-- **Android integration.** Supports adaptive and themed launcher icons on compatible launchers, plus Predictive Back previews for supported Settings routes on Android 14+.
+<img src="android_tab/screenshots/pdf-workspace.webp" alt="PDF open with optional PenDock on an Android tablet emulator" width="100%">
 
-<details>
-<summary>See the PenDock walkthrough</summary>
-<br>
-<img src="android_tab/screenshots/pendock-preview.webp" alt="PenDock guide showing pen, eraser, undo and replay controls" width="100%">
-</details>
+## What’s included
 
-*Screenshots show the app running in an Android tablet emulator. The PDF contains synthetic test text.*
+- Write with a stylus and mark up PDFs. Keep original ink and layout in `.dott`, or export to PDF.
+- Open Markdown and HTML as editable notes, not source code. Export typed notes to either format. [Import limits](docs/tablet-note-import.md)
+- Move and lock the toolbar and Zoom controls under **Settings → Toolbar layout**. Wide layouts keep the side panels aligned.
+- Try optional **PenDock** under **Settings → Writing → PenDock → Preview**. It starts off.
+- Settings is beside the theme control. No first-run Google prompt. Adaptive themed icons and Android Predictive Back for supported Settings screens.
 
-## Install the preview
+## Android comparison
 
-Download the **ARM64 tablet APK** from [Releases](https://github.com/ankitchanki/dot-for-tablet/releases). The preview is test-signed and installs alongside the upstream Android app with separate storage. **Keep the original app installed.** Import a sample file into the preview if you want to compare behavior.
+| App | Free and paid |
+| --- | --- |
+| **Dot for Tablet** | Free, [open-source](LICENSE) preview. PDF markup and the features above are included. |
+| [Samsung Notes](https://www.samsung.com/us/support/answer/ANS10004548/) | [Free to install](https://galaxystore.samsung.com/detail/com.samsung.android.app.notes) on supported Galaxy devices; includes S Pen notes and PDF markup. |
+| [Squid](https://help.squidnotes.com/article/628-pdf-import) | Basic handwriting is free. PDF import is paid. |
+| [Flexcil](https://store.flexcil.com/pricing) | Free tier for basic notes and PDF annotation, with paid upgrades. |
 
-Emulator and source tests cover Settings, PDF reopening and PenDock. Physical-device frame rates and cold PDF timings have not been verified. See the [tablet build guide](android_tab/README.md) and [change register](android_tab/CHANGELOG.md) for details.
-
-## Upstream and license
-
-Dot for Tablet is a fork of [dot! by Anik Chand](https://github.com/anikchand461/dot). For the desktop and phone editions, go to the upstream project. This fork retains the [Apache 2.0 license](LICENSE).
+This preview was checked in an emulator and with code tests. Physical-device performance can vary. Forked from [dot! by Anik Chand](https://github.com/anikchand461/dot).

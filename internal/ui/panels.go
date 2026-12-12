@@ -303,6 +303,9 @@ func (a *App) canvasArea(gtx C) D {
 	if a.showStyle && !a.quickFor() { // the quick bar leaves the page to write on
 		a.backdrop.Layout(gtx, func(gtx C) D { return D{Size: gtx.Constraints.Max} })
 	}
+	if touchUI && a.tabletNotebookBars(gtx) {
+		return D{Size: size}
+	}
 	const edge = 10
 	var top unit.Dp = 64 // panels start below the floating top row
 	// When the window (or a split view's side) is too narrow for the
@@ -331,6 +334,7 @@ func (a *App) canvasArea(gtx C) D {
 		}
 	}
 	rightPanels := unit.Dp(edge) // where panels on the right stand off the edge
+	a.pairedMenu = image.Rectangle{}
 	if !a.focus {
 		if topRight && !oneRow && touchUI {
 			// A tablet without room for one row: a slim column at the right.
@@ -341,12 +345,13 @@ func (a *App) canvasArea(gtx C) D {
 			a.tourUI.actions = atRect(gtx, layout.NE, layout.Inset{Top: actionsTop, Right: edge}, a.actionsPill)
 			a.actionsW = a.tourUI.actions.Dx()
 		}
-		if a.showPages {
+		if a.showPages && (!touchUI || !a.showMenu) {
 			at(gtx, layout.W, layout.Inset{Left: edge, Top: top, Bottom: 70}, a.pagesPanel)
 		}
-		if a.showSetup {
-			at(gtx, layout.E, layout.Inset{Right: rightPanels, Top: top, Bottom: 70}, a.setupPanel)
-		} else if a.stickerUI.on {
+		dir, in, fits := a.workPanelPlacement(gtx, top, edge, rightPanels, 70)
+		if a.showSetup && fits {
+			at(gtx, dir, in, a.setupPanel)
+		} else if a.stickerUI.on && (!touchUI || !a.showMenu) {
 			at(gtx, layout.E, layout.Inset{Right: rightPanels, Top: top, Bottom: 70}, a.stickerPanel)
 		}
 	}
@@ -399,7 +404,14 @@ func (a *App) canvasArea(gtx C) D {
 	return D{Size: size}
 }
 
-func (a *App) dock(gtx C) D {
+func (a *App) dock(gtx C) D { return a.dockOn(gtx, layout.Horizontal) }
+
+func (a *App) dockOn(gtx C, axis layout.Axis) D {
+	inset, sep := layout.Inset{Left: 2, Right: 2}, vsep
+	if axis == layout.Vertical {
+		inset, sep = layout.Inset{Top: 2, Bottom: 2}, hsep
+	}
+
 	tips := []string{tip("Select (lasso)", actSelect), tip("Pen", actPen), tip("Highlighter", actHighlighter), tip("Eraser", actEraser), tip("Shapes (square, circle, star…)", actShapes), tip("Fill", actFill), tip("Text", actText), tip("Laser pointer", actLaser), tip("Pan", actHand) + " · hold Space"}
 	glyphs := []glyph{gSelect, gPen, gHighlight, gEraser, gShape, gFill, gText, gLaser, gHand}
 	return pill(gtx, func(gtx C) D {
@@ -407,20 +419,20 @@ func (a *App) dock(gtx C) D {
 		for i := range toolOrder {
 			i := i
 			children = append(children, layout.Rigid(func(gtx C) D {
-				return layout.Inset{Left: 2, Right: 2}.Layout(gtx, func(gtx C) D {
+				return inset.Layout(gtx, func(gtx C) D {
 					return a.iconBtn(gtx, &a.tools[i], glyphs[i], a.toolActive(toolOrder[i]), tips[i])
 				})
 			}))
 			if i == 0 { // the arrow sits beside the lasso
 				children = append(children, layout.Rigid(func(gtx C) D {
-					return layout.Inset{Left: 2, Right: 2}.Layout(gtx, func(gtx C) D {
+					return inset.Layout(gtx, func(gtx C) D {
 						return a.iconBtn(gtx, &a.arrowBtn, gArrow, a.arrowSel && a.cv.Tool == canvas.Select, tip("Select objects", actArrow))
 					})
 				}))
 			}
 		}
-		children = append(children, layout.Rigid(vsep), layout.Rigid(a.styleButton), layout.Rigid(a.favRow))
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+		children = append(children, layout.Rigid(sep), layout.Rigid(a.styleButton), layout.Rigid(func(gtx C) D { return a.favRow(gtx, axis) }))
+		return layout.Flex{Axis: axis, Alignment: layout.Middle}.Layout(gtx, children...)
 	})
 }
 
@@ -1068,7 +1080,7 @@ func (a *App) smallBtn(gtx C, c *widget.Clickable, g glyph, tip string) D {
 // ---- page setup ----
 
 func (a *App) setupPanel(gtx C) D {
-	gtx = floating(gtx, 300)
+	gtx = floating(gtx, workspacePanelWidth)
 	cur := a.doc.Pages[a.cv.Current()]
 	title := func(s string) layout.Widget { return func(gtx C) D { return a.title(gtx, s) } }
 	ws := []layout.Widget{
@@ -1295,17 +1307,26 @@ func (a *App) menu(gtx C) {
 	a.overlayBackdrop(gtx, false)
 	full := gtx.Constraints.Max
 	gtx.Constraints.Min = image.Point{}
-	gtx.Constraints.Max.X = gtx.Dp(300)
-	gtx.Constraints.Max.Y = full.Y - gtx.Dp(80)
-	// Measure, then place the menu just above the ☰ button (bottom-left).
+	edge := gtx.Dp(10)
+	gtx.Constraints.Max = image.Pt(max(0, min(full.X-2*edge, gtx.Dp(workspacePanelWidth))), max(0, full.Y-gtx.Dp(80)))
+	pos := image.Pt(edge, edge)
+	paired := touchUI && !a.home && a.showSetup && !a.pairedMenu.Empty()
+	if paired {
+		gtx.Constraints.Max = a.pairedMenu.Size()
+		pos = a.pairedMenu.Min
+	}
+	// Normally the menu sits above the bottom-left pill. With both
+	// tablet panels showing, it shares Page setup's top and bottom grid.
 	m := op.Record(gtx.Ops)
 	dims := a.menuCard(gtx)
 	call := m.Stop()
-	y := full.Y - dims.Size.Y - gtx.Dp(62)
-	if a.home {
-		y = gtx.Dp(70)
+	if !paired {
+		pos.Y = max(edge, full.Y-dims.Size.Y-gtx.Dp(62))
+		if a.home {
+			pos.Y = gtx.Dp(70)
+		}
 	}
-	defer op.Offset(image.Pt(gtx.Dp(10), max(gtx.Dp(10), y))).Push(gtx.Ops).Pop()
+	defer op.Offset(pos).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
 }
 

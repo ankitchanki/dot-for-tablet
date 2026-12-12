@@ -415,7 +415,8 @@ type App struct {
 	hoverSeen                                           map[string]time.Time // corner -> last time the pointer was near
 	tourUI                                              tourState
 
-	backShift, guideShift float32      // signed progress of Android predictive Back
+	backShift, guideShift float32 // signed progress of Android predictive Back
+	barUI                 tabletBarState
 	penDock               penDockState // optional tablet tools; empty on desktop
 
 	// Colour picking.
@@ -472,6 +473,7 @@ type App struct {
 	closeSide                                                        widget.Clickable    // closes this side of a split view
 	inSplit                                                          bool                // this app is one side of a split view
 	promote                                                          *App                // the other side, taking over the window
+	pairedMenu                                                       image.Rectangle     // shared tablet menu and page-setup alignment
 	lastDock                                                         image.Rectangle     // where the toolbar was last frame
 	actionsW                                                         int                 // px width of the top-right buttons
 	zoomCtl                                                          [6]widget.Clickable // back, forward, new line, less, more, close

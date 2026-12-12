@@ -11,7 +11,20 @@ import (
 	"slices"
 )
 
+// TabletLayout uses the zero value for the original notebook layout.
+// Only the Android tablet UI edits these positions.
+type TabletLayout struct {
+	Edge       string `json:",omitempty"` // top (empty), bottom, left or right
+	Align      string `json:",omitempty"` // centre (empty), left or right
+	ZoomTop    bool   `json:",omitempty"`
+	ZoomLeft   bool   `json:",omitempty"`
+	AlwaysZoom bool   `json:",omitempty"`
+	Locked     bool   `json:",omitempty"`
+}
+
 type Settings struct {
+	TabletLayout TabletLayout `json:",omitzero"`
+
 	PenColor         [4]uint8
 	PenWidth         float32
 	PenStyle         int

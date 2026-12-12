@@ -78,13 +78,18 @@ func (a *App) favClicks(gtx C) {
 
 // favRow is the favourites in the toolbar, then a + to save the pen in
 // hand (shown with the pen or highlighter, when there's room for more).
-func (a *App) favRow(gtx C) D {
+func (a *App) favRow(gtx C, axis layout.Axis) D {
+	inset, add, sep := layout.Inset{Left: 2, Right: 2}, layout.Inset{Left: 2}, vsep
+	if axis == layout.Vertical {
+		inset, add, sep = layout.Inset{Top: 2, Bottom: 2}, layout.Inset{Top: 2}, hsep
+	}
+
 	writing := a.cv.Tool == canvas.Pen || a.cv.Tool == canvas.Highlighter || a.tourUI.on // the tour points at ☆
 	cur := a.currentFav()
 	var ch []layout.FlexChild
 	for i, f := range a.cfg.PenFavs {
 		ch = append(ch, layout.Rigid(func(gtx C) D {
-			return layout.Inset{Left: 2, Right: 2}.Layout(gtx, func(gtx C) D { return a.favButton(gtx, i, f, writing && f == cur) })
+			return inset.Layout(gtx, func(gtx C) D { return a.favButton(gtx, i, f, writing && f == cur) })
 		}))
 	}
 	if writing && len(a.cfg.PenFavs) < maxFavs {
@@ -93,15 +98,15 @@ func (a *App) favRow(gtx C) D {
 			tip = "Save this pen as a favourite: it stays here, one click away"
 		}
 		ch = append(ch, layout.Rigid(func(gtx C) D {
-			return layout.Inset{Left: 2}.Layout(gtx, func(gtx C) D { return a.iconBtn(gtx, &a.favAdd, gStar, false, tip) })
+			return add.Layout(gtx, func(gtx C) D { return a.iconBtn(gtx, &a.favAdd, gStar, false, tip) })
 		}))
 	}
 	if len(ch) == 0 {
 		a.favRowW = 0
 		return D{}
 	}
-	ch = append([]layout.FlexChild{layout.Rigid(vsep)}, ch...)
-	d := layout.Flex{Alignment: layout.Middle}.Layout(gtx, ch...)
+	ch = append([]layout.FlexChild{layout.Rigid(sep)}, ch...)
+	d := layout.Flex{Axis: axis, Alignment: layout.Middle}.Layout(gtx, ch...)
 	a.favRowW = d.Size.X
 	return d
 }

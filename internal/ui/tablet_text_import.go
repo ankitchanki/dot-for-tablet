@@ -46,6 +46,7 @@ func (a *App) importTextNote(r io.Reader, name, dir, format string) func() {
 		return func() { a.notify("Couldn't save imported notebook: " + err.Error()) }
 	}
 	return func() {
+		a.cv.FinishText()
 		if a.doc.Dirty {
 			if a.saving[filepath.Clean(a.path)] || a.path == "" && len(a.saving) > 0 {
 				a.notify("Imported to Home. Finish saving this notebook first.")

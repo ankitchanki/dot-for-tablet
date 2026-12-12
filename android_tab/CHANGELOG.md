@@ -18,5 +18,8 @@ reverted independently without rolling back unrelated work.
 | T10 | Android Predictive Back for supported Settings routes, with cancel and commit behavior. Other routes keep system Back. |
 | T11 | Settings shortcut moved next to the theme control, in both sidebar layouts. |
 | T12 | Import Markdown and HTML as editable notes; export visible typed text as Markdown or HTML. |
+| T13 | Place the writing toolbar and Zoom controls independently, then lock the layout or reset it. |
+| T14 | Tablet-first README with emulator captures, installation guide, and Android-only free/paid comparison. |
+| T15 | Align the File and Page setup panels on a shared grid; keep default navigation and Zoom pills on the same baseline. |
 
 Use the ID or the feature name if a change needs to be revised or removed.
