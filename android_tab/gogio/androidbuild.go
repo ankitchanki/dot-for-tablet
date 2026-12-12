@@ -382,37 +382,54 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 	resDir := filepath.Join(tmpDir, "res")
 	valDir := filepath.Join(resDir, "values")
 	v21Dir := filepath.Join(resDir, "values-v21")
-	v26mipmapDir := filepath.Join(resDir, `mipmap-anydpi-v26`)
-	for _, dir := range []string{valDir, v21Dir, v26mipmapDir} {
+	for _, dir := range []string{valDir, v21Dir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
 	iconSnip := ""
 	if _, err := os.Stat(bi.iconPath); err == nil {
-		err := buildIcons(resDir, bi.iconPath, []iconVariant{
+		variants := []iconVariant{
 			{path: filepath.Join("mipmap-hdpi", "ic_launcher.png"), size: 72},
 			{path: filepath.Join("mipmap-xhdpi", "ic_launcher.png"), size: 96},
 			{path: filepath.Join("mipmap-xxhdpi", "ic_launcher.png"), size: 144},
 			{path: filepath.Join("mipmap-xxxhdpi", "ic_launcher.png"), size: 192},
-			{path: filepath.Join("mipmap-mdpi", "ic_launcher_adaptive.png"), size: 108},
-			{path: filepath.Join("mipmap-hdpi", "ic_launcher_adaptive.png"), size: 162},
-			{path: filepath.Join("mipmap-xhdpi", "ic_launcher_adaptive.png"), size: 216},
-			{path: filepath.Join("mipmap-xxhdpi", "ic_launcher_adaptive.png"), size: 324},
-			{path: filepath.Join("mipmap-xxxhdpi", "ic_launcher_adaptive.png"), size: 432},
-		})
-		if err != nil {
-			return err
 		}
-		err = os.WriteFile(filepath.Join(v26mipmapDir, `ic_launcher.xml`), []byte(`<?xml version="1.0" encoding="utf-8"?>
+		// The tablet opts in to native adaptive layers. Other clients of this
+		// tool (including android_mobile) retain the upstream PNG behavior.
+		if *adaptiveRes != "" {
+			variants = append(variants, iconVariant{path: filepath.Join("mipmap-mdpi", "ic_launcher.png"), size: 48})
+			if err := os.CopyFS(resDir, os.DirFS(*adaptiveRes)); err != nil {
+				return fmt.Errorf("copy adaptive launcher resources: %w", err)
+			}
+			iconSnip = `android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"`
+		} else {
+			variants = append(variants, []iconVariant{
+				{path: filepath.Join("mipmap-mdpi", "ic_launcher_adaptive.png"), size: 108},
+				{path: filepath.Join("mipmap-hdpi", "ic_launcher_adaptive.png"), size: 162},
+				{path: filepath.Join("mipmap-xhdpi", "ic_launcher_adaptive.png"), size: 216},
+				{path: filepath.Join("mipmap-xxhdpi", "ic_launcher_adaptive.png"), size: 324},
+				{path: filepath.Join("mipmap-xxxhdpi", "ic_launcher_adaptive.png"), size: 432},
+			}...)
+			v26mipmapDir := filepath.Join(resDir, "mipmap-anydpi-v26")
+			if err := os.MkdirAll(v26mipmapDir, 0o755); err != nil {
+				return err
+			}
+			err = os.WriteFile(filepath.Join(v26mipmapDir, `ic_launcher.xml`), []byte(`<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@mipmap/ic_launcher_adaptive" />
     <foreground android:drawable="@mipmap/ic_launcher_adaptive" />
 </adaptive-icon>`), 0o660)
-		if err != nil {
+			if err != nil {
+				return err
+			}
+			iconSnip = `android:icon="@mipmap/ic_launcher"`
+		}
+		if err := buildIcons(resDir, bi.iconPath, variants); err != nil {
 			return err
 		}
-		iconSnip = `android:icon="@mipmap/ic_launcher"`
+	} else if *adaptiveRes != "" {
+		return fmt.Errorf("adaptive launcher requires a legacy icon: %w", err)
 	}
 	err = os.WriteFile(filepath.Join(valDir, "themes.xml"), []byte(themes), 0o660)
 	if err != nil {

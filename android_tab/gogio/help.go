@@ -43,6 +43,10 @@ The -icon flag specifies a path to a PNG image to use as app icon on iOS and And
 If left unspecified, the appicon.png file from the main package is used
 (if it exists).
 
+The -adaptive-res flag optionally supplies an Android launcher resource directory
+containing mipmap-anydpi-v26/ic_launcher.xml and its layers. The -icon PNG
+remains the legacy fallback. Without this flag, Android uses PNG layers.
+
 The -appid flag specifies the package name for Android or the bundle id for
 iOS and tvOS. A bundle id must be provisioned through Xcode before the gogio
 tool can use it.

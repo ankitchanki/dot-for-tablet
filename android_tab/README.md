@@ -24,8 +24,13 @@ compiled by Java 21. The version comes from the latest git tag (or
 
 The build also compiles `java/app/dot/Installer.java` into `installer.jar`
 (gogio adds jars in the main package's folder to the app) and builds
-`gogio/`: gogio v0.10.3 with one addition, the permission to install
-packages, which in-app updates need.
+`gogio/`: gogio v0.10.3 with the install-packages permission for in-app
+updates and an optional `-adaptive-res` flag.
+
+Only the tablet build passes `-adaptive-res android_tab/launcher`. The launcher
+masks the striped dot over a purple gradient. On Android 13+ launchers that
+support themed icons, enabling that option uses a separate monochrome mark
+tinted by the system. The original `appicon.png` supplies legacy PNGs.
 
 ## Signing: the release key
 

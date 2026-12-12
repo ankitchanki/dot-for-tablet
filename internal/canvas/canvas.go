@@ -727,7 +727,13 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	paint.Fill(gtx.Ops, DeskColor)
 
 	var visible []*document.Page
-	defer func() { c.syncPDFs(visible) }()
+	defer func() {
+		// A render completion wakes us once, but this frame already
+		// replayed the old background. Repaint once, even when idle.
+		if c.syncPDFs(visible) && touchUI {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}()
 	mid := c.toDoc(f32.Pt(0, float32(c.view.Y)/2)).Y
 	bestDist := float32(math.MaxFloat32)
 	for i, p := range c.Doc.Pages {

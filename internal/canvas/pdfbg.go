@@ -162,7 +162,8 @@ func RenderPDFNow(path string, page, dpi int) {
 
 // syncPDFs runs each frame: it requests renders for visible PDF pages,
 // refreshes pages whose render finished, and evicts old ones.
-func (c *Canvas) syncPDFs(visible []*document.Page) {
+// It reports whether any visible page was invalidated after painting.
+func (c *Canvas) syncPDFs(visible []*document.Page) (repaint bool) {
 	shown := map[pdfKey]bool{}
 	for _, p := range visible {
 		if b := p.Background; b.Type == "pdf" && b.PDFPath != "" {
@@ -200,8 +201,10 @@ func (c *Canvas) syncPDFs(visible []*document.Page) {
 	for _, p := range c.Doc.Pages {
 		if b := p.Background; b.Type == "pdf" && finished[pdfKey{b.PDFPath, b.PDFPage}] {
 			p.Touch() // re-record with the new image
+			repaint = repaint || shown[pdfKey{b.PDFPath, b.PDFPage}]
 		}
 	}
+	return repaint
 }
 
 // drawPDFBackground paints the page's PDF (white until it's rendered).

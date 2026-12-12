@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nine wider bands preserve negative space when launchers tint small icons.
+     Only alpha matters; the launcher supplies both wallpaper-derived colors. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:rotation="45">
+        <clip-path android:pathData="M30,54a24,24 0,1 0,48 0a24,24 0,1 0,-48 0Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="
+            M29,30.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,36.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,41.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,47.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,52.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,58.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,63.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,69.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
+            M29,74.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z" />
+    </group>
+</vector>

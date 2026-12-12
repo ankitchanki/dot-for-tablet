@@ -43,7 +43,7 @@ javac -nowarn --release 11 -classpath "$platform/android.jar" -d "$jdir" android
 jar cf android_tab/installer.jar -C "$jdir" .
 rm -rf "$jdir"
 
-# gogio with one addition: the install-packages permission (see gogio/permission.go).
+# Build the shared packager. Only this tablet target opts into custom adaptive icons.
 (cd android_tab/gogio && go build -o ../build/gogio .)
 
 # Signing.
@@ -70,7 +70,7 @@ code=$((major * 10000 + minor * 100 + ${patch:-0}))
 # shellcheck disable=SC2086 # $sign is two words or none
 android_tab/build/gogio -target android -arch "$ARCH" -minsdk 28 -targetsdk 34 \
 	-name "Dot for Tablet" -appid app.dot.tablet -version "$VERSION.$code" $sign \
-	-icon android_tab/appicon.png \
+	-icon android_tab/appicon.png -adaptive-res android_tab/launcher \
 	-ldflags "-s -w -X dot/internal/update.Version=$VERSION" \
 	-o android_tab/build/dot-android-tab.apk ./android_tab
 echo "Built android_tab/build/dot-android-tab.apk ($(du -h android_tab/build/dot-android-tab.apk | cut -f1), $ARCH, v$VERSION)"
