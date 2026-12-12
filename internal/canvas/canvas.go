@@ -269,6 +269,9 @@ type Canvas struct {
 	frame  uint64
 	shared uint64 // sharedFrame at the start of this frame
 
+	// Keep touch data local so closing a tablet canvas can free its document.
+	fingers *touchState
+
 	// Smooth zoom/scroll animations.
 	now        time.Time
 	lastFrame  time.Time
@@ -344,6 +347,9 @@ func (c *Canvas) SetDocument(d *document.Document) {
 	c.Doc = d
 	c.live, c.erased, c.gesture, c.sel, c.editing, c.crop = nil, nil, gNone, nil, nil, nil
 	c.pan = f32.Point{}
+	if touchUI {
+		c.zooming, c.scrolling = false, false
+	}
 	clear(c.caches)
 	clear(c.skip)
 	clear(c.grown)
@@ -428,6 +434,11 @@ func (c *Canvas) animate(gtx layout.Context) {
 		c.zoomAt(c.zoomAnchor, z/c.Zoom)
 	}
 	if c.scrolling {
+		if touchUI {
+			// A flick can overshoot, or the viewport can resize mid-glide.
+			// Clamping only the position leaves the target unreachable.
+			c.panTarget = c.clampPanY(c.panTarget, marginDp*gtx.Metric.PxPerDp, float32(c.view.Y))
+		}
 		before := c.pan.Y
 		c.pan.Y += (c.panTarget - c.pan.Y) * k
 		// Done when there, or when no longer moving (belt and braces

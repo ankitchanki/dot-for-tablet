@@ -112,7 +112,13 @@ func copyInto(zw *zip.Writer, name, src string) error {
 // LoadDott reads a .dott file. Embedded assets are unpacked into a cache
 // folder (keyed by the file's path) and the pages point there.
 func LoadDott(data []byte, filePath string) (*Document, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	return loadDottReader(bytes.NewReader(data), int64(len(data)), filePath)
+}
+
+// loadDottReader reads the ZIP directory and only the entries needed. In
+// particular a cached PDF does not need to pass through memory on reopen.
+func loadDottReader(src io.ReaderAt, size int64, filePath string) (*Document, error) {
+	zr, err := zip.NewReader(src, size)
 	if err != nil {
 		return nil, fmt.Errorf("not an dot! file: %w", err)
 	}
@@ -223,14 +229,26 @@ func DottPreview(filePath string) (png []byte, pages int, err error) {
 
 // OpenFile loads a notebook by path: .dott (or .ink), .xopp or .xoj.
 func OpenFile(filePath string) (*Document, error) {
-	data, err := os.ReadFile(filePath)
+	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, err
 	}
-	if IsDott(filePath) || bytes.HasPrefix(data, []byte("PK\x03\x04")) {
-		return LoadDott(data, filePath)
+	defer f.Close()
+	// Sniff renamed archives without advancing the XML/gzip reader.
+	var magic [4]byte
+	if !IsDott(filePath) {
+		if _, err := f.ReadAt(magic[:], 0); err != nil && err != io.EOF {
+			return nil, err
+		}
 	}
-	d, err := Load(bytes.NewReader(data))
+	if IsDott(filePath) || string(magic[:]) == "PK\x03\x04" {
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		return loadDottReader(f, info.Size(), filePath)
+	}
+	d, err := Load(f)
 	if err != nil {
 		return nil, err
 	}

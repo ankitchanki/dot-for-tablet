@@ -379,8 +379,8 @@ type App struct {
 	toast        string
 	toastUntil   time.Time
 	lastAutosave time.Time
-	saving       bool   // a background save is running
-	loading      string // name of a notebook being opened in the background
+	saving       map[string]bool // paths being saved; UI goroutine only
+	loading      string          // name of a notebook being opened in the background
 	lastFrame    atomic.Int64
 	onHome       atomic.Bool                // Home is showing (for the folder watch)
 	watch        atomic.Pointer[watchState] // what the folder watch looks at
@@ -414,6 +414,8 @@ type App struct {
 	pointerAt                                           image.Point          // last pointer position in the window
 	hoverSeen                                           map[string]time.Time // corner -> last time the pointer was near
 	tourUI                                              tourState
+
+	penDock penDockState // optional tablet tools; empty on desktop
 
 	// Colour picking.
 	penPicker, paperPicker         *colorPicker
@@ -1181,12 +1183,19 @@ func (a *App) saveNow(path string) {
 func (a *App) doSave(as bool, quiet bool) {
 	a.lastAutosave = time.Now()
 	if !as {
-		if a.saving {
-			return // one save at a time; the next autosave catches up
-		}
+		// A second tablet import can finish before the first notebook
+		// is on disk. Don't discard its initial save: it isn't dirty so
+		// autosave won't retry it. Never race two writers to the same path.
 		path := a.savePath()
+		key := filepath.Clean(path)
+		if a.saving[key] || (len(a.saving) != 0 && (!touchUI || a.path == "")) {
+			return
+		}
+		if a.saving == nil {
+			a.saving = make(map[string]bool)
+		}
 		snap := a.doc.Snapshot() // cheap; encoding happens off the UI thread
-		a.saving = true
+		a.saving[key] = true
 		msg := "Saved"
 		if quiet {
 			msg = ""
@@ -1202,7 +1211,7 @@ func (a *App) doSave(as bool, quiet bool) {
 				err = writeAtomic(path, data)
 			}
 			return func() {
-				a.saving = false
+				delete(a.saving, key)
 				if a.doc != doc { // switched notebooks meanwhile
 					return
 				}
@@ -1461,6 +1470,9 @@ func (a *App) layout(gtx C) {
 		}
 	}
 
+	if touchUI {
+		defer a.showPenDockGuide(gtx)
+	}
 	// Notices come in over everything (writing too).
 	a.queueBadges(gtx.Now)
 	a.checkRecaps(gtx)
@@ -1652,6 +1664,9 @@ func (a *App) handleKeys(gtx C) {
 		}
 		e, ok := ev.(key.Event)
 		if !ok {
+			continue
+		}
+		if touchUI && a.penDockKey(e) {
 			continue
 		}
 		stats.Active(gtx.Now) // shortcuts are use too

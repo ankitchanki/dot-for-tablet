@@ -213,6 +213,9 @@ func (a *App) homePath(gtx C) D {
 	ch = append(ch, layout.Rigid(func(gtx C) D {
 		n := len(h.notes)
 		return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
+			if touchUI && a.loading != "" {
+				return a.text(gtx, "Opening…", cAccent, 12.5)
+			}
 			return a.text(gtx, fmt.Sprintf("%d %s", n, plural2(n, "file", "files")), cMuted, 12.5)
 		})
 	}))

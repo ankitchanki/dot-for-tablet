@@ -79,7 +79,7 @@ type keyApp struct {
 	r input.Router
 }
 
-func newKeyApp(t *testing.T, doc *document.Document) *keyApp {
+func newKeyApp(t testing.TB, doc *document.Document) *keyApp {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir()) // settings and notebooks go here, not to the real ones
 	resetKeys()

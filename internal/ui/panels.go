@@ -392,6 +392,9 @@ func (a *App) canvasArea(gtx C) D {
 			a.tourUI.zoom = atRect(gtx, layout.SE, layout.UniformInset(edge), a.zoomPill)
 		}
 	}
+	if touchUI && a.cfg.PenDock {
+		a.penDockView(gtx)
+	}
 	a.focusHintView(gtx)
 	return D{Size: size}
 }

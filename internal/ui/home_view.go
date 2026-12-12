@@ -47,9 +47,14 @@ func (a *App) homeView(gtx C) D {
 	a.watchFolder(gtx)
 
 	// The open folder's files; while searching, matches from every folder.
-	query := strings.ToLower(strings.TrimSpace(h.search.Text()))
+	// Tablet Settings doesn't draw the notebook grid. Don't filter, sort
+	// or enqueue thumbnails for that hidden grid on every swipe frame.
+	var query string
 	var shown []*noteInfo
-	shown, h.pinned = a.notesToShow(query)
+	if !touchUI || !a.settingsUI.on {
+		query = strings.ToLower(strings.TrimSpace(h.search.Text()))
+		shown, h.pinned = a.notesToShow(query)
+	}
 
 	// The sidebar; then, beside it, a bar that stays and the rest scrolling.
 	rail := gtx.Constraints.Max.X < gtx.Dp(820)
@@ -199,6 +204,8 @@ func (a *App) homeBar(gtx C, query string, gallery bool) D {
 	}
 	left := a.homePath
 	switch {
+	case touchUI && query != "" && a.loading != "":
+		left = title("Search results", "Opening…")
 	case query != "":
 		left = title("Search results", "in all folders")
 	case gallery:

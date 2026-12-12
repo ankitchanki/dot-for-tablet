@@ -61,11 +61,15 @@ func (a *App) maybeCheckUpdate(gtx C) {
 	if due {
 		updates.checking = true
 	}
+	// A pending check already wakes the window when it finishes. Re-arming
+	// its expired startup timer would request a frame on every vsync.
+	waiting := updates.checked.IsZero() && !updates.checking
+	first := updates.started.Add(updateFirst + time.Second)
 	updates.Unlock()
 	if due {
 		a.checkUpdate(false)
-	} else if updates.checked.IsZero() {
-		gtx.Execute(op.InvalidateCmd{At: updates.started.Add(updateFirst + time.Second)}) // wake for the first check
+	} else if waiting {
+		gtx.Execute(op.InvalidateCmd{At: first})
 	}
 	// Announce a newer version once.
 	updates.Lock()

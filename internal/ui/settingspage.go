@@ -34,6 +34,10 @@ type settingsState struct {
 	over bool // the panel over a notebook
 	list widget.List
 
+	// Gio caches rasterized icons by size and colour on each icon instance.
+	// Keep them per Settings view instead of re-decoding on every scroll frame.
+	icons struct{ palette, folder, save, bell, camera glyph }
+
 	dimmer, close widget.Clickable // the panel's
 
 	dark, light, recent, byName, dott, xopp widget.Clickable
@@ -114,6 +118,9 @@ var tabletSkips = map[string]bool{"Notebook folder": true, "Keep buttons in view
 func (a *App) settingsClicks(gtx C) {
 	s := &a.settingsUI
 	keep := func() { settings.Save(a.collectSettings()) }
+	if touchUI {
+		a.penDockSettingsClicks(gtx)
+	}
 	if s.close.Clicked(gtx) || s.dimmer.Clicked(gtx) {
 		s.over = false
 	}
@@ -299,6 +306,13 @@ type setting struct {
 func (a *App) settingsView(gtx C) D {
 	s := &a.settingsUI
 	s.list.Axis = layout.Vertical
+	if s.icons.palette == nil {
+		s.icons.palette = iconGlyph(icons.ImagePalette)
+		s.icons.folder = iconGlyph(iconsFolder)
+		s.icons.save = iconGlyph(iconsSave)
+		s.icons.bell = iconGlyph(icons.SocialNotifications)
+		s.icons.camera = iconGlyph(icons.ImageCameraAlt)
+	}
 	on := func(b *widget.Bool, label string) layout.Widget {
 		return func(gtx C) D { return a.onOff(gtx, b, label) }
 	}
@@ -326,7 +340,7 @@ func (a *App) settingsView(gtx C) D {
 		}
 	}
 	xopp := a.cfg.NewFormat == "xopp"
-	var saves []segment
+	saves := make([]segment, 0, len(autosaves))
 	for i, sec := range autosaves {
 		label := fmt.Sprintf("%d s", sec)
 		if sec == 60 {
@@ -363,7 +377,7 @@ func (a *App) settingsView(gtx C) D {
 		s.accents = make([]widget.Clickable, len(accents))
 	}
 	colours := func(gtx C) D {
-		var ws []layout.Widget
+		ws := make([]layout.Widget, 0, len(accents))
 		for i, c := range accents {
 			col := c.c
 			if c.name == "" { // the theme's own
@@ -384,7 +398,7 @@ func (a *App) settingsView(gtx C) D {
 		recents = button(&s.clearRecent, gClose, "Clear")
 	}
 
-	appearance := group{iconGlyph(icons.ImagePalette), "Appearance", []setting{
+	appearance := group{s.icons.palette, "Appearance", []setting{
 		{"Theme", "", pick(segment{&s.dark, "Dark", !lightTheme}, segment{&s.light, "Light", lightTheme})},
 		{"Accent colour", "For buttons and what's chosen.", colours},
 		{"Interface size", "Your pages stay the size they are.", size(&s.sizes, uiSize)},
@@ -396,7 +410,7 @@ func (a *App) settingsView(gtx C) D {
 			return layout.Flex{}.Layout(gtx,
 				layout.Rigid(button(&s.reveal, gWindow, "Show")),
 				layout.Rigid(layout.Spacer{Width: 8}.Layout),
-				layout.Rigid(button(&s.folder, iconGlyph(iconsFolder), "Change…")))
+				layout.Rigid(button(&s.folder, s.icons.folder, "Change…")))
 		}},
 		{"New notebooks are", ".dott keeps everything in one file; .xopp also opens in Xournal++.", pick(segment{&s.dott, ".dott", !xopp}, segment{&s.xopp, ".xopp", xopp})},
 		{"First page", a.defaultSummary() + ". Change it in a notebook, in Page setup.", page},
@@ -409,7 +423,7 @@ func (a *App) settingsView(gtx C) D {
 		{"Sort by", "", pick(segment{&s.recent, "Recent", !a.homeUI.byName}, segment{&s.byName, "A–Z", a.homeUI.byName})},
 		{"File type labels", "PDF and Xournal++, on the notebooks.", on(&s.labels, "File type labels")},
 	}}
-	data := group{iconGlyph(iconsSave), "Your data", []setting{
+	data := group{s.icons.save, "Your data", []setting{
 		{"Back up notebooks", s.library + "Saves them all in one .zip file.", button(&s.backup, gExport, backup)},
 		{"Recent list", "In a notebook's menu. The notebooks stay.", recents},
 	}}
@@ -424,13 +438,13 @@ func (a *App) settingsView(gtx C) D {
 		{"Pen pointer", "What the pen and highlighter show.", pick(segment{&s.penDot, "Dot", !a.cv.PenCrosshair}, segment{&s.penCross, "System cursor", a.cv.PenCrosshair})},
 		{"Keep buttons in view", "Undo, pages and the rest don't hide in the corners.", on(&s.keepButtons, "Keep buttons in view")},
 	}}
-	notify := group{iconGlyph(icons.SocialNotifications), "Notifications", []setting{
+	notify := group{s.icons.bell, "Notifications", []setting{
 		{"Badges and levels", "A card when you earn one. Focus mode always hides them.", on(&s.badges, "Badges and levels")},
 		{"Focus mode reminder", "Shown when a notebook opens.", on(&s.hint, "Focus mode reminder")},
 	}}
 	you := group{gAccount, "Account", []setting{
 		{"Google account", who, button(&s.account, whoGlyph, whoLabel)},
-		{"Profile picture", "", button(&s.picture, iconGlyph(icons.ImageCameraAlt), "Change…")},
+		{"Profile picture", "", button(&s.picture, s.icons.camera, "Change…")},
 	}}
 	about := group{gInfo, "About", []setting{
 		{"dot! " + update.Version, "", button(&s.check, checkGlyph, check)},
@@ -441,14 +455,18 @@ func (a *App) settingsView(gtx C) D {
 		{"Reset settings", "Your notebooks, saved pens and shortcuts stay.", button(&s.reset, gUndo, reset)},
 	}}
 
+	if touchUI {
+		writing.rows = append(writing.rows, setting{"PenDock", "Keep pen tools and undo beside the page.", a.penDockControls})
+	}
 	// Two columns about as long as each other, or one if it's narrow.
 	column := func(groups ...group) layout.Widget {
 		return func(gtx C) D {
-			var ch []layout.FlexChild
+			ch := make([]layout.FlexChild, 0, len(groups))
 			y := 0 // how far down the column each group starts
 			for _, g := range groups {
 				if touchUI {
-					g.rows = slices.DeleteFunc(slices.Clone(g.rows), func(r setting) bool { return tabletSkips[r.name] })
+					// Each group owns a fresh row slice and is used in just one column.
+					g.rows = slices.DeleteFunc(g.rows, func(r setting) bool { return tabletSkips[r.name] })
 				}
 				ch = append(ch, layout.Rigid(func(gtx C) D {
 					d := a.settingsGroup(gtx, g, y)
@@ -538,7 +556,7 @@ func (a *App) settingsGroup(gtx C, g group, top int) D {
 	ch = append(ch, layout.Rigid(func(gtx C) D {
 		m := recordWidget(gtx, func(gtx C) D {
 			gtx.Constraints.Min.X = w
-			var list []layout.FlexChild
+			list := make([]layout.FlexChild, 0, len(g.rows)*2)
 			ry := 0 // how far down the card
 			for i, r := range g.rows {
 				if i > 0 {

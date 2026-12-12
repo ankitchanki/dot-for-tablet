@@ -1,4 +1,4 @@
-# dot! for Android tablets
+# Dot for Tablet
 
 The same dot! as on the desktop (Home, notebooks, the canvas, PDFs, templates,
 analytics, badges, sign-in and the leaderboard) built as an Android app.
@@ -50,6 +50,19 @@ Install on a tablet with USB debugging on:
 ```sh
 adb install -r android_tab/build/dot-android-tab.apk
 ```
+
+## Optional PenDock
+
+In **Settings → Writing → PenDock**, turn on the dock or tap **Preview** to see
+the controls without enabling them. The dock uses dot!'s own Pen, Highlighter,
+Eraser, Undo and Redo. A second tap on the active tool opens its style controls.
+Tap minus to collapse it and the three dots to bring it back. The guide can be
+replayed without changing your notebook. With UI animations off, use **Next**
+to step through it.
+
+PenDock is off by default and only included in Android tablet builds. It does
+not install a second app, run an accessibility service or send taps to other
+apps.
 
 ## What's different on Android
 

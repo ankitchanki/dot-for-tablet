@@ -77,6 +77,8 @@ type Settings struct {
 	PenCrosshair bool `json:",omitempty"`
 	// KeepButtons keeps the buttons in a notebook's corners in view.
 	KeepButtons bool `json:",omitempty"`
+	// PenDock is opt-in. Only the tablet UI offers or reads this setting.
+	PenDock bool `json:",omitempty"`
 	// TourDone is set once the first-run tour is finished or skipped.
 	TourDone bool
 	// HomeTourDone: the same for Home's tour (where notebooks are kept).

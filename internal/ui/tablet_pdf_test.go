@@ -89,3 +89,39 @@ func TestTabletPDFOnHomeOnce(t *testing.T) {
 		t.Error("opening it again made another notebook")
 	}
 }
+
+// Hold completion callbacks while two imports finish, as happens when
+// several opens were waiting for the same cold PDF engine. No clocks or
+// PDF renderer are needed to reproduce the original lost initial save.
+func TestTabletOverlappingNotebookSaves(t *testing.T) {
+	dir := t.TempDir()
+	a := &App{home: false, results: make(chan func(), 4)}
+	first, second := filepath.Join(dir, "Old.xopp"), filepath.Join(dir, "Syllabus.xopp")
+	a.path, a.doc = first, document.New()
+	a.doSave(false, true)
+	a.path, a.doc = second, document.New()
+	a.doSave(false, true)
+	a.doSave(false, true)
+	if len(a.saving) != 2 || !a.saving[first] || !a.saving[second] {
+		t.Fatalf("expected two distinct pending saves: %v", a.saving)
+	}
+	for _, remaining := range []int{1, 0} {
+		select {
+		case done := <-a.results:
+			done()
+		case <-time.After(5 * time.Second):
+			t.Fatal("save did not complete")
+		}
+		if len(a.saving) != remaining {
+			t.Fatalf("pending saves: %v, expected %d", a.saving, remaining)
+		}
+	}
+	if a.path != second {
+		t.Fatalf("old completion changed active path: %q", a.path)
+	}
+	for _, p := range []string{first, second} {
+		if _, err := document.OpenFile(p); err != nil {
+			t.Fatalf("missing or invalid notebook %q: %v", p, err)
+		}
+	}
+}

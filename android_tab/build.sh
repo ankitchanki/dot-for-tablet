@@ -69,7 +69,7 @@ V
 code=$((major * 10000 + minor * 100 + ${patch:-0}))
 # shellcheck disable=SC2086 # $sign is two words or none
 android_tab/build/gogio -target android -arch "$ARCH" -minsdk 28 -targetsdk 34 \
-	-name "dot" -appid app.dot.tablet -version "$VERSION.$code" $sign \
+	-name "Dot for Tablet" -appid app.dot.tablet -version "$VERSION.$code" $sign \
 	-icon android_tab/appicon.png \
 	-ldflags "-s -w -X dot/internal/update.Version=$VERSION" \
 	-o android_tab/build/dot-android-tab.apk ./android_tab

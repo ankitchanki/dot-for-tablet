@@ -44,7 +44,7 @@ func TestAnnotatePDFFromHome(t *testing.T) {
 	want := filepath.Join(notesDir, "Lecture 2.dott")
 	for deadline := time.Now().Add(5 * time.Second); ; {
 		a.drainResults()
-		if _, err := os.Stat(want); err == nil && !a.home && !a.saving {
+		if _, err := os.Stat(want); err == nil && !a.home && len(a.saving) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {

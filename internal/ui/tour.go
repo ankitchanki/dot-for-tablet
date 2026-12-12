@@ -167,7 +167,6 @@ func (a *App) tour(gtx C) {
 	if !t.on {
 		return
 	}
-	gtx.Execute(op.InvalidateCmd{}) // keep animating while the tour is up
 	now := gtx.Now
 	if t.start.IsZero() {
 		t.start = now
@@ -190,6 +189,28 @@ func (a *App) tour(gtx C) {
 	st := t.steps[t.step]
 	since := now.Sub(t.stepAt)
 	secs := float32(now.Sub(t.start).Seconds())
+	// The tablet tutorial is often left open while someone reads. Animate
+	// one ripple (or one pass over the tools), then let the display rest.
+	// No fixed frame interval: Gio uses Android's Choreographer.
+	settled := false
+	if touchUI {
+		end := 1600 * time.Millisecond
+		if st.tools {
+			end = time.Duration(len(tourTools)) * tourToolEvery
+			t.tool = min(int(since/tourToolEvery), len(tourTools)-1)
+			if motionOff && t.tool+1 < len(tourTools) {
+				gtx.Execute(op.InvalidateCmd{At: t.stepAt.Add(time.Duration(t.tool+1) * tourToolEvery)})
+			}
+		}
+		settled = motionOff || since >= end
+		if settled {
+			k, since = 1, end
+			secs = float32(t.stepAt.Add(end).Sub(t.start).Seconds())
+		}
+	}
+	if !settled {
+		gtx.Execute(op.InvalidateCmd{})
+	}
 
 	// Spotlight target: the control, or a point in the middle (the
 	// spotlight closes) for the welcome and closing cards.
@@ -200,7 +221,9 @@ func (a *App) tour(gtx C) {
 		r := st.target(a)
 		anchor = r
 		if st.tools {
-			t.tool = int(since/tourToolEvery) % len(tourTools)
+			if !touchUI {
+				t.tool = int(since/tourToolEvery) % len(tourTools)
+			}
 			r = a.tourToolRect(gtx, t.tool)
 		}
 		r = r.Inset(-gtx.Dp(6))
@@ -228,8 +251,10 @@ func (a *App) tour(gtx C) {
 		}
 		stroke(hole, float32(gtx.Dp(2)), fade(cAccent, t.ring))
 		// A ring ripples outwards, like a tap.
-		p := float32(math.Mod(float64(secs), 1.6) / 1.6)
-		stroke(hole.Inset(-int(p*float32(gtx.Dp(16)))), float32(gtx.Dp(2)), fade(cAccent, t.ring*(1-p)*0.8))
+		if !settled {
+			p := float32(math.Mod(float64(secs), 1.6) / 1.6)
+			stroke(hole.Inset(-int(p*float32(gtx.Dp(16)))), float32(gtx.Dp(2)), fade(cAccent, t.ring*(1-p)*0.8))
+		}
 	}
 
 	// Measure the card, then let it glide to its place: beside the

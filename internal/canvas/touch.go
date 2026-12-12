@@ -7,6 +7,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 )
 
 // Tablet gestures, for fingers and the pen. Only used where touchUI is set
@@ -57,18 +58,11 @@ type touchState struct {
 	panVel f32.Point
 }
 
-var touchStates map[*Canvas]*touchState // made on the first touch
-
 func (c *Canvas) touchState() *touchState {
-	if touchStates == nil {
-		touchStates = map[*Canvas]*touchState{}
+	if c.fingers == nil {
+		c.fingers = &touchState{touches: map[pointer.ID]f32.Point{}}
 	}
-	t := touchStates[c]
-	if t == nil {
-		t = &touchState{touches: map[pointer.ID]f32.Point{}}
-		touchStates[c] = t
-	}
-	return t
+	return c.fingers
 }
 
 // fingerWrites: a single finger uses the tool (no pen used yet).
@@ -152,6 +146,8 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 				e.Time-t.panT < 80*time.Millisecond && hypot(t.panVel) > flickMin {
 				// A flick: let go while moving, and the page glides on.
 				c.panTarget, c.scrolling = c.pan.Y-t.panVel.Y*flickTime, true
+				// This frame's animation pass precedes event handling.
+				gtx.Execute(op.InvalidateCmd{})
 			}
 			return false
 		}
