@@ -294,6 +294,7 @@ func (a *App) tabletTopBar(gtx C, edge unit.Dp) (dock, actions image.Rectangle, 
 // ---- canvas area with floating controls ----
 
 func (a *App) canvasArea(gtx C) D {
+	defer a.pdfStickyView(gtx)
 	defer a.pdfPageNoteIcons(gtx)
 	size := gtx.Constraints.Max
 	if touchUI {
@@ -303,7 +304,6 @@ func (a *App) canvasArea(gtx C) D {
 	if touchUI {
 		a.rememberPDF(&gtx)
 	}
-	a.pdfStickyView(gtx)
 
 	if touchUI && !a.showStyle {
 		a.styleFull = false // closed: next time the quick bar again
@@ -915,45 +915,52 @@ func (a *App) selectionBar(gtx C) {
 		return
 	}
 	a.floatBar(gtx, r, func(gtx C) D {
-		ch := []layout.FlexChild{
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selDelete, gDelete, false, "Delete  Del") }),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selDup, gCopy, false, tip("Duplicate", actDuplicate)) }),
+		ch := []layout.Widget{
+			func(gtx C) D { return a.iconBtn(gtx, &a.selDelete, gDelete, false, "Delete  Del") },
+			func(gtx C) D { return a.iconBtn(gtx, &a.selDup, gCopy, false, tip("Duplicate", actDuplicate)) },
 		}
 		if touchUI && a.hasRecallSource() {
-			ch = append(ch, layout.Rigid(func(gtx C) D {
+			ch = append(ch, func(gtx C) D {
 				return a.recallIcon(gtx, &a.recall.fromSelection, gRecall, "Make a revision card")
-			}))
+			})
 		}
 		if a.cv.CanCrop() {
-			ch = append(ch, layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selCrop, gCrop, false, "Crop image") }))
+			ch = append(ch, func(gtx C) D { return a.iconBtn(gtx, &a.selCrop, gCrop, false, "Crop image") })
 		}
-		ch = append(ch, layout.Rigid(vsep),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selFront, gFront, false, tip("Bring to front", actFront)) }),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selBack, gBack, false, tip("Send to back", actBack)) }),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selLock, gLock, false, tip("Lock in place", actLock)) }),
-			layout.Rigid(func(gtx C) D {
+		ch = append(ch, nil,
+			func(gtx C) D { return a.iconBtn(gtx, &a.selFront, gFront, false, tip("Bring to front", actFront)) },
+			func(gtx C) D { return a.iconBtn(gtx, &a.selBack, gBack, false, tip("Send to back", actBack)) },
+			func(gtx C) D { return a.iconBtn(gtx, &a.selLock, gLock, false, tip("Lock in place", actLock)) },
+			func(gtx C) D {
 				return a.iconBtn(gtx, &a.selLink, gLink, a.cv.SelectionLink() != "", tip("Link", actLink))
-			}),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selSticker, gStar, false, "Save as sticker") }),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &a.selExport, gExport, false, "Export selection: PNG or SVG") }))
+			},
+			func(gtx C) D { return a.iconBtn(gtx, &a.selSticker, gStar, false, "Save as sticker") },
+			func(gtx C) D { return a.iconBtn(gtx, &a.selExport, gExport, false, "Export selection: PNG or SVG") })
 		st, _ := a.cv.SelectionStyle()
 		if st.Strokes {
 			// Lines and shapes: actions, then a row each for the outline,
 			// the fill, and the corners & thickness.
-			ch = append(ch, layout.Rigid(vsep), layout.Rigid(func(gtx C) D {
+			ch = append(ch, nil, func(gtx C) D {
 				return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D { return a.chip(gtx, &a.boxUI.barMore, "More…", false) })
-			}))
-			return a.shapeBar(gtx, st, ch)
+			})
+			return a.shapeBar(gtx, st, selectionRigid(ch))
 		}
-		ch = append(ch, layout.Rigid(vsep))
+		ch = append(ch, nil)
 		for i, c := range a.selPalette() {
 			i, c := i, c
-			ch = append(ch, layout.Rigid(func(gtx C) D {
+			ch = append(ch, func(gtx C) D {
 				return layout.Inset{Top: 6, Left: 2}.Layout(gtx, func(gtx C) D { return a.swatch(gtx, &a.selColors[i], c, false) })
-			}))
+			})
 		}
-		ch = append(ch, layout.Rigid(vsep), layout.Rigid(a.opacityBar))
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, ch...)
+		ch = append(ch, nil, a.opacityBar)
+		if touchUI {
+			// Leave room for floatBar's 8 dp margin on both sides. Measuring
+			// each control against the pane (not the leftover row space)
+			// avoids wrapping its own label or drawing a clipped touch target.
+			gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-2*gtx.Dp(8))
+			return wrapSelectionControls(gtx, ch)
+		}
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, selectionRigid(ch)...)
 	})
 }
 
@@ -1891,9 +1898,15 @@ func (a *App) cornersPill(gtx C) D {
 		return pill(gtx, eye)
 	}
 	// Shown: the page buttons join it, one pill instead of two.
-	return pill(gtx, func(gtx C) D {
+	nav := func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Rigid(eye), layout.Rigid(vsep), layout.Rigid(a.pageNav))
-	})
+	}
+	if a.pairedTabletBottomPills(gtx) {
+		gtx.Constraints.Min = image.Point{}
+		r := recordWidget(gtx, nav)
+		return matchedTabletBottomPill(gtx, r.call, r.dims)
+	}
+	return pill(gtx, nav)
 }
 
 // tabletRail is a tablet's top buttons when they don't fit beside the tools

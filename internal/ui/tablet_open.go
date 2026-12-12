@@ -124,6 +124,21 @@ const sharedPDFLimit = 128 << 20
 
 func (a *App) openShared(d sharedDocument, dir, format string) func() {
 	fail := func(msg string) func() { return func() { a.notify("Couldn't open: " + msg) } }
+	// "Open with" makes a separate notebook. Only an intentional drop
+	// on the canvas can insert a picture into the document already open.
+	if sharedImageFormat(d.mime) != "" {
+		data, width, height, err := prepareDroppedImage(d.stream, d.mime)
+		if err != nil {
+			return fail(err.Error())
+		}
+		return func() {
+			a.switchToImport(func() {
+				a.setDocument(newFromDefaults(a.cfg), "")
+				a.home = false
+				a.cv.InsertPreparedImageAtPageCenter(data, width, height)
+			})
+		}
+	}
 	name, err := sharedName(d.name, d.mime)
 	if err != nil {
 		return fail(err.Error())
@@ -174,8 +189,8 @@ func streamSharedPDF(src io.Reader, dir, name string, limit int64) (string, erro
 		if i > 1 {
 			dst = filepath.Join(dir, fmt.Sprintf("%s %d.pdf", strings.TrimSuffix(name, ".pdf"), i))
 		}
-		// App-private Android storage supports same-directory hard links.
-		if err := os.Link(temp.Name(), dst); err == nil {
+		// Publish only the complete file, and never replace an existing PDF.
+		if err := publishSharedPDF(temp.Name(), dst); err == nil {
 			return dst, nil
 		} else if !errors.Is(err, os.ErrExist) {
 			return "", failed

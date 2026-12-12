@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -28,6 +29,9 @@ type diagnosticState struct {
 	previous                                                         string
 	first, offset                                                    int
 	viewport                                                         canvas.DiagnosticViewport
+	checkPrev, checkNext, checkPass, checkFail, checkSkip            widget.Clickable
+	checkIndex                                                       int
+	checkResults                                                     [len(tabletChecks)]checkResult
 }
 
 func init() {
@@ -40,7 +44,70 @@ func (a *App) diagnosticRows(rows []setting) []setting {
 		setting{"RAM & battery check", "10-minute resource-only check. Shows app RAM and CPU, plus whole-device battery readings. Use Home to test background activity, then return and export.", a.diagnosticResources},
 		setting{"Runtime counters", "Optional heap and GC counters. Choose this before starting.", a.diagnosticDetail},
 		setting{"Record next launch", "Record once after a full restart within 30 minutes. No automatic upload.", a.diagnosticLaunch},
+		setting{"Test checklist", "Mark each item as Passed, Failed or Not tested. Results are included in your exported report.", a.diagnosticChecklist},
 		setting{"Diagnostic report", "Export stops recording. Starting again replaces the log. Nothing is uploaded automatically.", a.diagnosticActions})
+}
+
+type checkResult uint8
+
+const (
+	checkNotTested checkResult = iota
+	checkPassed
+	checkFailed
+)
+
+var tabletChecks = [...]struct{ id, label string }{
+	{"launch", "Launch and open the Library"},
+	{"settings_scroll", "Scroll Settings from top to bottom and back"},
+	{"pdf_import", "Import a PDF and check its initial fit"},
+	{"pdf_recents", "Reopen from Home and verify the last zoom"},
+	{"pdf_scroll_zoom", "Scroll the PDF and pinch-zoom in and out"},
+	{"stylus", "Write and erase with the S Pen; confirm fingers do not ink"},
+	{"pendock", "Move PenDock across edges and try the tool wheel"},
+	{"sticky_link", "Move a sticky note and test its hover or tap preview"},
+	{"side_notes", "Switch PDF and note tabs, then verify autosave"},
+	{"rich_import", "Open a styled HTML note and a Markdown file"},
+	{"pdf_export", "Export an annotated page range, then reopen it"},
+	{"export_cancel", "Cancel a PDF export and check there is no late save"},
+	{"rename", "Rename a scratch notebook and try a conflicting name"},
+	{"clean_ink", "Clean selected ink and undo to restore it"},
+	{"resources", "Run the RAM & battery check and return from background"},
+}
+
+func (d *diagnosticState) markCheck(result checkResult) {
+	d.checkResults[d.checkIndex] = result
+	d.checkIndex = min(d.checkIndex+1, len(tabletChecks)-1)
+}
+
+func (a *App) diagnosticChecklist(gtx C) D {
+	d := &a.diagnostic
+	labels := [...]string{"Not tested", "Passed", "Failed"}
+	title := fmt.Sprintf("%d/%d · %s (%s)", d.checkIndex+1, len(tabletChecks),
+		tabletChecks[d.checkIndex].label, labels[d.checkResults[d.checkIndex]])
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx C) D { return a.text(gtx, title, cText, 13) }),
+		layout.Rigid(func(gtx C) D {
+			return flowGap(gtx, 6,
+				func(g C) D { return a.flatButton(g, &d.checkPrev, gInfo, "Previous", false) },
+				func(g C) D { return a.flatButton(g, &d.checkNext, gInfo, "Next", false) },
+				func(g C) D {
+					return a.flatButton(g, &d.checkPass, gInfo, "Passed", d.checkResults[d.checkIndex] == checkPassed)
+				},
+				func(g C) D {
+					return a.flatButton(g, &d.checkFail, gInfo, "Failed", d.checkResults[d.checkIndex] == checkFailed)
+				},
+				func(g C) D { return a.flatButton(g, &d.checkSkip, gInfo, "Not tested", false) })
+		}))
+}
+
+func diagnosticChecklistReport(results [len(tabletChecks)]checkResult) string {
+	labels := [...]string{"not_tested", "passed", "failed"}
+	var b strings.Builder
+	b.WriteString("\ntester_checklist: manual observations, not automatic measurements\n")
+	for i, c := range tabletChecks {
+		fmt.Fprintf(&b, "%s=%s\n", c.id, labels[results[i]])
+	}
+	return b.String()
 }
 
 func (a *App) diagnosticToggle(gtx C) D {
@@ -120,6 +187,21 @@ func (a *App) diagnosticActions(gtx C) D {
 
 func (a *App) diagnosticClicks(gtx C) {
 	d := &a.diagnostic
+	if d.checkPrev.Clicked(gtx) {
+		d.checkIndex = max(0, d.checkIndex-1)
+	}
+	if d.checkNext.Clicked(gtx) {
+		d.checkIndex = min(d.checkIndex+1, len(tabletChecks)-1)
+	}
+	if d.checkPass.Clicked(gtx) {
+		d.markCheck(checkPassed)
+	}
+	if d.checkFail.Clicked(gtx) {
+		d.markCheck(checkFailed)
+	}
+	if d.checkSkip.Clicked(gtx) {
+		d.markCheck(checkNotTested)
+	}
 	if d.detailedToggle.Clicked(gtx) {
 		if diagnostics.Active() {
 			a.notify("Stop recording before changing runtime counters.")
@@ -183,12 +265,20 @@ func (a *App) diagnosticClicks(gtx C) {
 	}
 	if d.clear.Clicked(gtx) {
 		diagnostics.Clear()
+		d.checkIndex, d.checkResults = 0, [len(tabletChecks)]checkResult{}
 		a.notify("Cleared the in-memory diagnostic log")
 	}
 	if d.export.Clicked(gtx) {
+		results := d.checkResults
 		a.async(func() func() {
 			diagnostics.StopWithResources()
 			data := tabletDiagnosticReport()
+			if len(data) == 0 && results != ([len(tabletChecks)]checkResult{}) {
+				data = []byte("app_version=" + update.Version + " (tabletdebug; checklist only)\n")
+			}
+			if len(data) != 0 {
+				data = append(data, diagnosticChecklistReport(results)...)
+			}
 			return func() {
 				if len(data) == 0 {
 					a.notify("Start Diagnostics and reproduce the problem first.")

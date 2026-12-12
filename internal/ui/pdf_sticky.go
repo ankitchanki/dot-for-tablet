@@ -14,6 +14,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"golang.org/x/exp/shiny/materialdesign/icons"
@@ -297,16 +298,33 @@ func (a *App) pdfStickyCard(gtx C) {
 		})
 		return // no editor or tool input while closing
 	}
+	// Give the last IME edit (including one delivered with the Done tap)
+	// to the editor before any of these actions commit its draft.
+	for {
+		e, ok := s.editor.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, changed := e.(widget.ChangeEvent); changed {
+			s.dirtyAt = gtx.Now.Add(850 * time.Millisecond)
+		}
+	}
+	block(gtx, rect, radius) // card gaps do not pass pen contact through to the PDF
+	if s.done.Clicked(gtx) {
+		a.closePDFSticky(gtx)
+		// Prioritize the dirty notebook on the next frame. The normal
+		// ordered autosave path handles I/O without blocking this tap.
+		if a.doc.Dirty && a.pageNotesParent == nil {
+			a.lastAutosave = time.Time{}
+		}
+		return
+	}
 	if s.anchor.Clicked(gtx) {
 		a.finishPDFSticky(false)
 		s.anchoring, s.anchorDown = true, false
 		a.notify("Tap an exact word on this PDF page to link this note.")
 		gtx.Execute(key.FocusCmd{})
 		gtx.Execute(op.InvalidateCmd{})
-		return
-	}
-	if s.done.Clicked(gtx) {
-		a.closePDFSticky(gtx)
 		return
 	}
 	if s.trash.Clicked(gtx) {
@@ -330,27 +348,7 @@ func (a *App) pdfStickyCard(gtx C) {
 	layout.UniformInset(8).Layout(gtx, func(gtx C) D {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D {
-						label := "Sticky note"
-						if word, _ := document.StickyWord(s.note.Item); word != "" {
-							label = word
-						}
-						if s.deleting {
-							label = "Delete this note?"
-						}
-						return a.text(gtx, label, cText, 15)
-					}),
-					layout.Rigid(func(gtx C) D { return a.flatButton(gtx, &s.anchor, gLink, "Link exact PDF word", false) }),
-					layout.Rigid(func(gtx C) D {
-						tip := "Delete note"
-						if s.deleting {
-							tip = "Confirm deletion"
-						}
-						return a.iconBtnFeedback(gtx, &s.trash, gDelete, s.deleting, tip, false)
-					}),
-					layout.Rigid(func(gtx C) D { return a.flatButton(gtx, &s.done, gClose, "Done", false) }),
-				)
+				return a.pdfStickyHeader(gtx)
 			}),
 			layout.Rigid(func(gtx C) D {
 				var swatches [len(document.StickyColorNames)]layout.FlexChild
@@ -374,15 +372,6 @@ func (a *App) pdfStickyCard(gtx C) {
 			layout.Flexed(1, func(gtx C) D {
 				edit := material.Editor(a.th, &s.editor, "Write a note…")
 				edit.TextSize, edit.Color, edit.HintColor = 15, cText, cMuted
-				for {
-					e, ok := s.editor.Update(gtx)
-					if !ok {
-						break
-					}
-					if _, changed := e.(widget.ChangeEvent); changed {
-						s.dirtyAt = gtx.Now.Add(850 * time.Millisecond)
-					}
-				}
 				if !s.dirtyAt.IsZero() {
 					if !gtx.Now.Before(s.dirtyAt) {
 						a.finishPDFSticky(false)
@@ -393,6 +382,78 @@ func (a *App) pdfStickyCard(gtx C) {
 				return layout.UniformInset(6).Layout(gtx, edit.Layout)
 			}),
 		)
+	})
+}
+
+// Exact header slots prevent the longest label from taking any of Done's
+// hit target. Narrow panes shorten the link visually, not in accessibility.
+func (a *App) pdfStickyHeader(gtx C) D {
+	s := &a.pdfSticky
+	width := gtx.Constraints.Max.X
+	trashW, doneW := gtx.Dp(38), gtx.Dp(56)
+	linkW := min(gtx.Dp(124), max(0, (width-trashW-doneW)*3/5))
+	titleW := max(0, width-trashW-doneW-linkW)
+	height := gtx.Dp(36)
+	label := "Sticky note"
+	if word, _ := document.StickyWord(s.note.Item); word != "" {
+		label = word
+	}
+	if s.deleting {
+		label = "Delete this note?"
+	}
+	link := "Link exact PDF word"
+	if linkW < gtx.Sp(120) {
+		link = "Link word"
+	}
+	slot := func(w int, fn func(C) D) layout.FlexChild {
+		return layout.Rigid(func(gtx C) D {
+			gtx.Constraints = layout.Exact(image.Pt(w, height))
+			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+			fn(gtx)
+			return D{Size: gtx.Constraints.Max}
+		})
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		slot(titleW, func(gtx C) D {
+			return layout.W.Layout(gtx, func(gtx C) D {
+				semantic.DescriptionOp(label).Add(gtx.Ops)
+				title := material.Body1(a.th, label)
+				title.MaxLines, title.TextSize, title.Color = 1, 14, cText
+				return title.Layout(gtx)
+			})
+		}),
+		slot(linkW, func(gtx C) D {
+			return a.pdfStickyHeaderButton(gtx, &s.anchor, link, "Link exact PDF word", false)
+		}),
+		slot(trashW, func(gtx C) D {
+			tip := "Delete note"
+			if s.deleting {
+				tip = "Confirm deletion"
+			}
+			return a.iconBtnFeedback(gtx, &s.trash, gDelete, s.deleting, tip, false)
+		}),
+		slot(doneW, func(gtx C) D {
+			return a.pdfStickyHeaderButton(gtx, &s.done, "Done", "Done", true)
+		}),
+	)
+}
+
+func (a *App) pdfStickyHeaderButton(gtx C, btn *widget.Clickable, label, description string, primary bool) D {
+	return btn.Layout(gtx, func(gtx C) D {
+		semantic.DescriptionOp(description).Add(gtx.Ops)
+		rect := image.Rectangle{Max: gtx.Constraints.Max}.Inset(gtx.Dp(2))
+		bg, fg := buttonBG, cText
+		if primary {
+			bg, fg = cAccent, cWhite
+		}
+		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(rect, gtx.Dp(7)).Op(gtx.Ops))
+		layout.Center.Layout(gtx, func(gtx C) D {
+			title := material.Body2(a.th, label)
+			title.MaxLines, title.TextSize, title.Color, title.Alignment = 1, 12, fg, text.Middle
+			return title.Layout(gtx)
+		})
+		// Keep the entire slot tappable, even at increased font scale.
+		return D{Size: gtx.Constraints.Max}
 	})
 }
 

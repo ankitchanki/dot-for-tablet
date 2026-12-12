@@ -548,6 +548,10 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 				<data android:mimeType="text/x-markdown" />
 				<data android:mimeType="text/plain" />
 				<data android:mimeType="application/pdf" />
+				<data android:mimeType="image/png" />
+				<data android:mimeType="image/jpeg" />
+				<data android:mimeType="image/webp" />
+				<data android:mimeType="image/gif" />
 			</intent-filter>
 			{{end}}
 			{{range .Schemes}}

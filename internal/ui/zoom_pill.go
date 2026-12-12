@@ -8,13 +8,30 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/widget"
 )
 
 const (
 	tabletZoomVisualHeight = 28
 	tabletZoomTouchSize    = 48
+	tabletBottomPillWidth  = 264
 )
+
+// Fixed matching outer dimensions are only used for the two visible
+// bottom corner pills on a wide reader. Compact panes keep natural sizing.
+func (a *App) pairedTabletBottomPills(gtx C) bool {
+	return a.tabletReaderCompact(gtx) && a.cfg.KeepButtons && a.pageNotesParent == nil && gtx.Constraints.Max.X >= gtx.Dp(560)
+}
+
+func matchedTabletBottomPill(gtx C, content op.CallOp, measured D) D {
+	width := min(gtx.Constraints.Max.X, max(gtx.Dp(tabletBottomPillWidth), measured.Size.X))
+	size := image.Pt(width, max(gtx.Dp(tabletZoomTouchSize), measured.Size.Y))
+	surface(gtx, image.Rectangle{Max: size}, size.Y/2)
+	defer op.Offset(size.Sub(measured.Size).Div(2)).Push(gtx.Ops).Pop()
+	content.Add(gtx.Ops)
+	return D{Size: size}
+}
 
 // The pill surface and glyphs are deliberately smaller than their interactive
 // bounds; shrinking the touch area along with the decoration is hard to use.
@@ -44,6 +61,9 @@ func (a *App) tabletZoomPill(gtx C) D {
 		dims = layout.Flex{Alignment: layout.Middle}.Layout(gtx, pressure, out, value, in, fit)
 	}
 	content := m.Stop()
+	if a.pairedTabletBottomPills(gtx) && !stack {
+		return matchedTabletBottomPill(gtx, content, dims)
+	}
 	h := gtx.Dp(tabletZoomVisualHeight)
 	y := (dims.Size.Y - h) / 2
 	if stack {
@@ -95,6 +115,11 @@ func tabletZoomButton(gtx C, button *widget.Clickable, icon glyph, label string)
 		col := cText
 		if button.Hovered() || button.Pressed() {
 			col = cAccent
+			d := min(w, g.Dp(34))
+			r := image.Rect((w-d)/2, (h-d)/2, (w+d)/2, (h+d)/2)
+			if !r.Empty() {
+				paint.FillShape(g.Ops, cSurface2, clip.UniformRRect(r, g.Dp(9)).Op(g.Ops))
+			}
 		}
 		defer op.Offset(image.Pt((w-iconSize)/2, (h-iconSize)/2)).Push(g.Ops).Pop()
 		icon(g, iconSize, col)

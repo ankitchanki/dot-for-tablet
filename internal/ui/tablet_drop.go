@@ -28,9 +28,24 @@ func (b *dropPNGBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
+func sharedImageFormat(mime string) string {
+	mime, _, _ = strings.Cut(mime, ";")
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/png":
+		return "png"
+	case "image/jpeg":
+		return "jpeg"
+	case "image/gif":
+		return "gif"
+	case "image/webp":
+		return "webp"
+	default:
+		return ""
+	}
+}
+
 func prepareDroppedImage(src io.Reader, mime string) (data []byte, width, height int, err error) {
-	formats := map[string]string{"image/png": "png", "image/jpeg": "jpeg", "image/gif": "gif", "image/webp": "webp"}
-	format := formats[mime]
+	format := sharedImageFormat(mime)
 	if format == "" {
 		return nil, 0, 0, errors.New("drop a PDF, JPEG, PNG, GIF or WebP image")
 	}

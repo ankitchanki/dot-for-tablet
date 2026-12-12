@@ -70,3 +70,22 @@ func TestTabletPressurePillRetainsDiagnosticsAndTouchTargets(t *testing.T) {
 		}
 	}
 }
+
+// The two reader corners should look like one family of controls without
+// squeezing the validated narrow-mode touch targets.
+func TestTabletReaderMatchesBottomPillDimensions(t *testing.T) {
+	a := newSharedApp(t)
+	a.home, a.cfg.PenDock, a.cfg.KeepButtons = false, true, true
+	var ops op.Ops
+	g := C{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Constraints{Max: image.Pt(800, 600)}}
+	left, right := a.cornersPill(g), a.zoomPill(g)
+	want := image.Pt(tabletBottomPillWidth, tabletZoomTouchSize)
+	if left.Size != want || right.Size != want {
+		t.Fatalf("page and zoom controls should share %v, left %v right %v", want, left.Size, right.Size)
+	}
+	g.Constraints.Max.X = 320
+	if a.pairedTabletBottomPills(g) {
+		t.Fatal("narrow layouts must not reserve two wide pill backgrounds")
+	}
+}

@@ -19,6 +19,10 @@ type Event struct {
 	Source Source
 	// PenHover is lifted Android stylus motion, never a contact or mouse hover.
 	PenHover bool
+	// PenContact is Android stylus or eraser contact routed as Mouse for ink.
+	// Unlike a mouse, the contact route ends when the tip lifts; a separate
+	// PenHover pointer reports the lifted position.
+	PenContact bool
 	// PointerID is the id for the pointer and can be used
 	// to track a particular pointer from Press to
 	// Release. Populated for Press, Release, Move, Drag,

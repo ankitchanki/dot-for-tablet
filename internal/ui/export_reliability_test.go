@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/color"
@@ -73,9 +74,10 @@ type artificialExportWriter struct {
 	n             int
 	err, closeErr error
 	closed        bool
+	writes        int
 }
 
-func (w *artificialExportWriter) Write([]byte) (int, error) { return w.n, w.err }
+func (w *artificialExportWriter) Write([]byte) (int, error) { w.writes++; return w.n, w.err }
 func (w *artificialExportWriter) Close() error              { w.closed = true; return w.closeErr }
 
 func TestExportFileShortWriteCloseAndPickerCancel(t *testing.T) {
@@ -88,6 +90,26 @@ func TestExportFileShortWriteCloseAndPickerCancel(t *testing.T) {
 	err = saveExportFile(func(string) (io.WriteCloser, error) { return nil, explorer.ErrUserDecline }, "out.pdf", nil)
 	if !errors.Is(err, explorer.ErrUserDecline) {
 		t.Fatalf("picker cancellation became a write: %v", err)
+	}
+}
+
+func TestExportCancellationNeverWritesStaleBytes(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		w := &artificialExportWriter{n: 4}
+		opened := false
+		if before {
+			cancel()
+		}
+		err := saveCurrentExportFile(ctx, func(string) (io.WriteCloser, error) {
+			opened = true
+			cancel() // Simulate a document switch while the native picker is open.
+			return w, nil
+		}, "out.pdf", []byte("data"))
+		cancel()
+		if !errors.Is(err, context.Canceled) || w.writes != 0 || opened == before || w.closed != opened {
+			t.Fatalf("before picker=%t: opened=%t closed=%t writes=%d err=%v", before, opened, w.closed, w.writes, err)
+		}
 	}
 }
 

@@ -42,7 +42,7 @@ func TestTabletDiagnostics(t *testing.T) {
 		a.diagnosticFrame(now, now, now, time.Now(), size)
 	}
 	frame()
-	if diagnostics.Active() || len(a.diagnosticRows(nil)) != 5 {
+	if diagnostics.Active() || len(a.diagnosticRows(nil)) != 6 {
 		t.Fatal("wrong initial state")
 	}
 	a.diagnostic.toggle.Click()
@@ -87,6 +87,27 @@ func TestTabletDiagnostics(t *testing.T) {
 	}
 	if !strings.HasPrefix(a.toast, "Start Diagnostics") {
 		t.Fatal(a.toast)
+	}
+}
+
+func TestTabletDiagnosticChecklistKeepsUntestedSeparateFromFailed(t *testing.T) {
+	var d diagnosticState
+	d.markCheck(checkPassed)
+	d.markCheck(checkFailed)
+	d.markCheck(checkNotTested)
+	if d.checkIndex != 3 {
+		t.Fatalf("checklist did not advance: %d", d.checkIndex)
+	}
+	d.checkIndex = len(tabletChecks) - 1
+	d.markCheck(checkPassed)
+	if d.checkIndex != len(tabletChecks)-1 {
+		t.Fatalf("cursor went beyond the last check: %d", d.checkIndex)
+	}
+	report := diagnosticChecklistReport(d.checkResults)
+	for _, line := range []string{"launch=passed", "settings_scroll=failed", "pdf_import=not_tested", "resources=passed"} {
+		if !strings.Contains(report, "\n"+line+"\n") {
+			t.Errorf("missing result %q in %s", line, report)
+		}
 	}
 }
 

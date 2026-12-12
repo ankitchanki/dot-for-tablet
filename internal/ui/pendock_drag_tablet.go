@@ -188,19 +188,21 @@ func (a *App) penDockMiniBar(gtx C) D {
 	more := layout.Rigid(func(g C) D {
 		return a.iconBtnFeedback(g, &a.menuBtn, iconGlyph(icons.NavigationMoreHoriz), a.showMenu, "More reader actions", false)
 	})
-	return pill(gtx, func(g C) D {
-		row := layout.Flex{Alignment: layout.Middle}
-		if a.inSplit {
-			return row.Layout(g, back, pages, more)
-		}
-		g.Constraints.Min.X = min(g.Constraints.Max.X, max(0, width-2*g.Dp(6)))
-		title := layout.Flexed(1, func(g C) D {
-			st := material.Body2(a.th, a.baseName())
-			st.Color, st.MaxLines = cText, 1
-			return layout.Inset{Left: 6, Right: 6}.Layout(g, st.Layout)
-		})
-		return row.Layout(g, back, title, pages, more)
+	row := layout.Flex{Alignment: layout.Middle}
+	if a.inSplit || width < gtx.Dp(310) {
+		return pill(gtx, func(g C) D { return row.Layout(g, back, pages, more) })
+	}
+	title := layout.Rigid(func(g C) D {
+		g.Constraints.Max.X = min(g.Constraints.Max.X, min(g.Dp(240), width-g.Dp(133)))
+		st := material.Body2(a.th, a.baseName())
+		st.Color, st.MaxLines = cText, 1
+		return layout.Inset{Left: 6, Right: 6}.Layout(g, st.Layout)
 	})
+	gtx.Constraints.Min.X = width
+	return layout.Flex{Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
+		layout.Rigid(func(g C) D { return pill(g, func(g C) D { return row.Layout(g, back, title) }) }),
+		layout.Rigid(func(g C) D { return pill(g, func(g C) D { return row.Layout(g, pages, more) }) }),
+	)
 }
 
 // Keep feature access even with the drawing and page-action strips hidden.

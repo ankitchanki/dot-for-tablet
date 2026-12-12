@@ -1056,14 +1056,15 @@ func Java_org_gioui_GioView_onTouchEvent(env *C.JNIEnv, class C.jclass, handle C
 		id |= 0x8000
 	}
 	w.processEvent(pointer.Event{
-		Kind:      kind,
-		Source:    src,
-		PenHover:  penHover,
-		Buttons:   btns,
-		PointerID: id,
-		Time:      time.Duration(t) * time.Millisecond,
-		Position:  f32.Point{X: float32(x), Y: float32(y)},
-		Scroll:    f32.Pt(float32(scrollX), float32(scrollY)),
+		Kind:       kind,
+		Source:     src,
+		PenHover:   penHover,
+		PenContact: !penHover && (tool == C.AMOTION_EVENT_TOOL_TYPE_STYLUS || tool == C.AMOTION_EVENT_TOOL_TYPE_ERASER),
+		Buttons:    btns,
+		PointerID:  id,
+		Time:       time.Duration(t) * time.Millisecond,
+		Position:   f32.Point{X: float32(x), Y: float32(y)},
+		Scroll:     f32.Pt(float32(scrollX), float32(scrollY)),
 	})
 }
 

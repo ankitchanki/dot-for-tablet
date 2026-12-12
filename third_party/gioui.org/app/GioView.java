@@ -384,7 +384,10 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		if (nhandle == 0) {
 			return;
 		}
-		for (int j = 0; j < event.getHistorySize(); j++) {
+		int act = event.getActionMasked();
+		// Historical hover samples must not enter the contact/pressure path.
+		// The current hover sample below is enough for position and tooltips.
+		for (int j = 0; act == MotionEvent.ACTION_MOVE && j < event.getHistorySize(); j++) {
 			long time = event.getHistoricalEventTime(j);
 			for (int i = 0; i < event.getPointerCount(); i++) {
 				if (isPen(event.getToolType(i))) { // dot!: the pen's pressure and tilt, read with the event
@@ -406,7 +409,6 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 						time);
 			}
 		}
-		int act = event.getActionMasked();
 		boolean hovering = act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_HOVER_MOVE ||
 				act == MotionEvent.ACTION_HOVER_EXIT;
 		int idx = event.getActionIndex();

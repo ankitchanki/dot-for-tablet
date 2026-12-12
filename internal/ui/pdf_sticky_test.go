@@ -301,3 +301,95 @@ func TestTabletPDFStickyPenHoverAndExactWordAnchor(t *testing.T) {
 		t.Fatalf("round trip lost anchor/position/body: %q %v %q", word, got, item.Text())
 	}
 }
+
+// Android maps S Pen contact to primary Mouse press and a Mouse release
+// without a button flag. Queue that exact sequence through the canvas.
+func TestTabletStickyNarrowPenDoneCommitsLatestEdit(t *testing.T) {
+	const draft = "latest IME edit"
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	var pdfBytes bytes.Buffer
+	if err := export.PDF(&pdfBytes, document.New()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "original.pdf")
+	if err := os.WriteFile(path, pdfBytes.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc := document.NewPDFDocument(path, [][2]float32{{595.27559, 841.88976}})
+	a := newKeyApp(t, doc).App
+	a.cfg.PenDock = false
+	var router input.Router
+	var ops op.Ops
+	now := time.Now()
+	size := image.Pt(288, 200)
+	metric := unit.Metric{PxPerDp: 1, PxPerSp: 1.15}
+	frame := func(action func(C)) {
+		now = now.Add(16 * time.Millisecond)
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Now: now, Metric: metric, Constraints: layout.Exact(size), Source: router.Source()}
+		drainBlocker(gtx)
+		a.canvasArea(gtx)
+		if action != nil {
+			action(gtx)
+		}
+		router.Frame(&ops)
+	}
+	frame(a.startPDFSticky)
+	for range 12 {
+		frame(nil)
+	}
+	n := a.pdfSticky.note
+	anchor := a.cv.PDFStickyScreen(n, document.StickyPosition(n.Item, n.Page))
+	card := stickyCardBounds(C{Metric: metric, Constraints: layout.Exact(size)}, anchor, 0)
+	if card.Empty() {
+		t.Fatalf("landscape note card did not fit: %v", size)
+	}
+	pen := func(kind pointer.Kind, x, y int, buttons pointer.Buttons) {
+		router.Queue(pointer.Event{Kind: kind, Source: pointer.Mouse, Buttons: buttons,
+			PointerID: 5, Position: f32.Pt(float32(x), float32(y))})
+	}
+	editX, editY := card.Min.X+18, card.Min.Y+105
+	pen(pointer.Press, editX, editY, pointer.ButtonPrimary)
+	frame(nil)
+	pen(pointer.Release, editX, editY, 0)
+	frame(nil)
+	if !router.Source().Focused(&a.pdfSticky.editor) {
+		t.Fatal("pen did not focus the sticky editor")
+	}
+	// Exercise the real Done target at the right edge, not Button.Click().
+	doneX, doneY := card.Max.X-8-28, card.Min.Y+8+18
+	pen(pointer.Press, doneX, doneY, pointer.ButtonPrimary)
+	frame(nil)
+	if !a.pdfSticky.done.Pressed() {
+		t.Fatal("pen did not reach Done hit box")
+	}
+	router.Queue(key.EditEvent{Text: draft})
+	pen(pointer.Release, doneX, doneY, 0)
+	frame(nil)
+	if a.pdfSticky.show || a.pdfSticky.anchoring {
+		t.Fatal("Done did not close the editor")
+	}
+	items := doc.Pages[0].TopLayer().Items
+	if len(items) != 1 || items[0].(*document.RawElement).Text() != draft {
+		t.Fatalf("latest editor draft was not saved or pen drew underneath: %v", items)
+	}
+	if !doc.Dirty || !a.lastAutosave.IsZero() {
+		t.Fatal("Done did not make the updated notebook eligible for prompt autosave")
+	}
+	var archive bytes.Buffer
+	if err := document.SaveDott(&archive, doc, nil); err != nil {
+		t.Fatal(err)
+	}
+	notePath := filepath.Join(dir, "reopen.dott")
+	if err := os.WriteFile(notePath, archive.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := document.OpenFile(notePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Pages[0].TopLayer().Items[0].(*document.RawElement).Text(); got != draft {
+		t.Fatalf("draft after reopen = %q, want %q", got, draft)
+	}
+}

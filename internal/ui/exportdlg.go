@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -44,13 +45,14 @@ type exportState struct {
 	header        widget.Editor  // text along the top of each page
 	cancel, save  widget.Clickable
 
-	key        exportKey
-	generation uint64
-	busy       bool
-	data       []byte
-	err        error
-	pending    *exportRequest
-	picking    bool
+	key          exportKey
+	generation   uint64
+	busy         bool
+	data         []byte
+	err          error
+	pending      *exportRequest
+	picking      bool
+	pickerCancel context.CancelFunc
 }
 
 type exportKey struct {
@@ -269,6 +271,10 @@ func (a *App) cancelExport() {
 func (a *App) resetExport() {
 	s := &a.exportUI
 	s.generation++
+	if s.pickerCancel != nil {
+		s.pickerCancel()
+		s.pickerCancel = nil
+	}
 	s.on, s.key, s.data, s.err, s.pending = false, exportKey{}, nil, nil, nil
 	// Do not clear busy: a canceled build still owns the one worker slot
 	// until it returns. The next open will render fresh on a later frame.
@@ -309,10 +315,17 @@ func (a *App) deliverPDFExport() {
 	s := &a.exportUI
 	request, data, generation := s.pending, s.data, s.generation
 	s.pending, s.picking = nil, true
+	ctx, cancel := context.WithCancel(context.Background())
+	s.pickerCancel = cancel
 	a.async(func() func() {
-		err := saveExportFile(a.exp.CreateFile, request.name, data)
+		err := saveCurrentExportFile(ctx, a.exp.CreateFile, request.name, data)
 		return func() {
+			cancel()
 			s.picking = false
+			s.pickerCancel = nil
+			if s.generation != generation {
+				return
+			}
 			if errors.Is(err, explorer.ErrUserDecline) {
 				return // preserve the choices/preview so the user can retry
 			}
@@ -320,9 +333,7 @@ func (a *App) deliverPDFExport() {
 				a.notify("Export failed: " + err.Error())
 				return
 			}
-			if s.generation == generation {
-				a.cancelExport()
-			}
+			a.cancelExport()
 			a.notify(fmt.Sprintf("Exported %d %s · %s", request.count, plural(request.count, "page"), humanSize(len(data))))
 		}
 	})
@@ -331,9 +342,21 @@ func (a *App) deliverPDFExport() {
 // The writer belongs to the platform picker. Close schedules its final write;
 // a short write or close failure must never be reported as an export.
 func saveExportFile(create func(string) (io.WriteCloser, error), name string, data []byte) error {
+	return saveCurrentExportFile(context.Background(), create, name, data)
+}
+
+// CreateFile is a blocking native dialog. If the source changes while
+// waiting for a destination, close the writer without submitting stale data.
+func saveCurrentExportFile(ctx context.Context, create func(string) (io.WriteCloser, error), name string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	wc, err := create(name)
 	if err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, wc.Close())
 	}
 	n, err := wc.Write(data)
 	if err == nil && n != len(data) {
