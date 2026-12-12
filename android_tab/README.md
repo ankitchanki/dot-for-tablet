@@ -51,6 +51,8 @@ Install on a tablet with USB debugging on:
 adb install -r android_tab/build/dot-android-tab.apk
 ```
 
+Dot for Tablet opens without a Google sign-in prompt. Sign-in remains optional in Settings.
+
 ## Optional PenDock
 
 In **Settings → Writing → PenDock**, turn on the dock or tap **Preview** to see
