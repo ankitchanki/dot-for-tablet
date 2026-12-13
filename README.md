@@ -1,10 +1,12 @@
-# Dot for Tablet
+# AnnoPen
 
-![Dot for Tablet: Library on the left and notebook workspace with PenDock on the right](android_tab/screenshots/v01634-library-notebook-banner.webp)
+![AnnoPen: Library on the left and notebook workspace on the right](android_tab/screenshots/annopen-library-notebook-banner.webp)
 
-An open-source Android tablet app for handwritten notebooks, PDF study, and reading with notes beside the page. No account is required for the local notebook workflow.
+Formerly **Dot for Tablet**. An open-source Android app for handwritten notebooks, PDF study, and reading with notes beside the page. No account is required for the local notebook workflow.
 
-**[Download v0.16.34 (ARM64 public pre-release)](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.34)** · **[Detailed fixes](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.34#whats-new-in-v01634)** · [Build guide](android_tab/README.md)
+**[Download Dot for Tablet v0.16.34 (ARM64 public test build)](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.34)** · **[Detailed fixes](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.34#whats-new-in-v01634)** · [Build guide](android_tab/README.md)
+
+**[Website](https://annopen.vercel.app/)** · **[Request a feature](https://annopen.vercel.app/#feedback)**
 
 [Current UI](#current-ui) · [Feature guide](#feature-guide) · [Android comparison](#android-note-app-comparison)
 
@@ -14,13 +16,13 @@ An open-source Android tablet app for handwritten notebooks, PDF study, and read
 |---|---|
 | ![Tablet Library with tags, categories, paper previews and a pinned notebook](android_tab/screenshots/v01634-tablet-library.png) | ![Notebook reader with separate Share, Search, Page Display, Pages and Layers buttons, and an edge PenDock](android_tab/screenshots/v01634-reader-toolbar.png) |
 
-These demo-file screenshots were rendered by the actual v0.16.34 app UI. They are not physical Samsung test results.
+The banner uses genuine preview captures from before the rename. The two screenshots above show the public v0.16.34 build; they are not physical Samsung test results.
 
 ## Feature guide
 
 ### Library and import
 
-- **Create or open a file.** Use **+ New** or **Quick actions → Import PDF**. From Android Files, you can also open a supported item with Dot. Import PDFs and supported images, edit Markdown or plain text imports, and open EPUB and DOCX reading copies.
+- **Create or open a file.** Use **+ New** or **Quick actions → Import PDF**. From Android Files, you can also open a supported item with the app. Import PDFs and supported images, edit Markdown or plain text imports, and open EPUB and DOCX reading copies.
 - **Read standalone HTML offline.** Supported styling, tables, and static graphics are rendered rather than shown as code. Scripts and remote assets are not loaded.
 - **Organize and find.** Pin notebooks with the red ribbon, filter by tags or file and annotation type, group by date or month, and make custom folders. **In files** searches supported local text. **Continue reading** returns to your saved place.
 - **Customize the Library.** Light and dark modes and peach, sage, and lavender accents are real settings. There is one Library destination and no profile picture control.
@@ -28,7 +30,7 @@ These demo-file screenshots were rendered by the actual v0.16.34 app UI. They ar
 ### Reader and PDF study
 
 - **Separate controls.** Share, Search, Page Display, Pages, Layers, and More each have their own button on wide layouts. **Pages** opens a compact thumbnail and outline panel; a supported hover previews without jumping.
-- **Fit, return and keep reading.** A new PDF fits the display instead of starting over-zoomed. Dot remembers page, position, and zoom for reopened PDFs. Adjustable auto-scroll is available in supported formatted reading views.
+- **Fit, return and keep reading.** A new PDF fits the display instead of starting over-zoomed. AnnoPen remembers page, position, and zoom for reopened PDFs. Adjustable auto-scroll is available in supported formatted reading views.
 - **Write beside a page.** Tap the folded-corner icon to create or reopen that PDF page’s notes. Read and write side by side on a wide tablet, switch by the named tabs, and resize the writing area. Your source PDF is not rewritten.
 - **Find important passages again.** Attach colored sticky notes to selectable PDF words, add local study links, and save highlighted lines that return to the relevant page. S Pen hover previews depend on device input support. Scanned pages without selectable text cannot link an exact word.
 - **Back with a preview.** Supported Android 14+ paths preview the Library or the page under an open panel while swiping back. Cancelling leaves the current reading state intact.
@@ -64,4 +66,4 @@ Android only, checked 13 December 2026 against the linked official documentation
 
 Both Android tablet apps support notebooks, pen pressure, split view, PDF annotation, and PDF export. This fork focuses on PenDock, the local study Library, standalone HTML viewing, typed-note file export, and tablet-specific reader controls. Upstream and this fork have separate release lines.
 
-Dot for Tablet is maintained by [@ankitchanki](https://github.com/ankitchanki), based on [Anik Chand’s dot!](https://github.com/anikchand461/dot). [See current upstream and fork source differences](https://github.com/anikchand461/dot/compare/main...ankitchanki:dot-tablet). · [Apache-2.0](LICENSE)
+AnnoPen is maintained by [@ankitchanki](https://github.com/ankitchanki), based on [Anik Chand’s dot!](https://github.com/anikchand461/dot). [See current upstream and fork source differences](https://github.com/anikchand461/dot/compare/main...ankitchanki:dot-tablet). · [Apache-2.0](LICENSE)
