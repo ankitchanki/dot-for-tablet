@@ -6,11 +6,27 @@ An offline notebook and PDF study app for Android tablets. Write with a stylus, 
 
 **Tablet fork maintainer:** [@ankitchanki](https://github.com/ankitchanki). **Original dot! project:** [Anik Chand](https://github.com/anikchand461/dot).
 
-**[Download v0.16.19 public preview](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.19-tablet-preview)** · [Build guide](android_tab/README.md) · [Change log](android_tab/CHANGELOG.md)
+**[Download for Android tablet](https://github.com/ankitchanki/dot-for-tablet/releases)** · [Build guide](android_tab/README.md) · [Change log](android_tab/CHANGELOG.md)
 
 Public ARM64 APKs labeled **pre-release** are test builds. They install separately from the original dot! app and use separate storage. If you already use this fork's preview, back up your notes and install the newer preview over it rather than uninstalling the old one.
 
-[Demo](#29-second-walkthrough) · [Upstream comparison](#compared-with-upstream-main) · [Every feature](#complete-feature-guide) · [Android app comparison](#android-note-app-comparison) · [Screenshots](#screenshots)
+[Current screenshots](#current-tablet-ui) · [Demo](#29-second-walkthrough) · [Upstream comparison](#compared-with-upstream-main) · [Every feature](#complete-feature-guide) · [Android app comparison](#android-note-app-comparison)
+
+## Current tablet UI
+
+**Reader · v0.16.34**
+
+![Dot for Tablet reader with individual Share, Search, Page Display, Pages, Layers and More buttons above the notebook, and PenDock along the left edge](android_tab/screenshots/v01634-reader-toolbar.png)
+
+Share and page tools now open from separate controls. PenDock stays on the edge, leaving space to read and write.
+
+**Library · sage theme**
+
+![Dot for Tablet Library with sage theme, folder categories, document filters, Continue reading card and a red pin ribbon](android_tab/screenshots/v01634-tablet-library.png)
+
+Category filters, tags, recent reading, and pinned files are visible without a second notebook list. The tablet no longer shows a profile picture option. Settings remains in the sidebar on wide tablets.
+
+These screenshots are rendered by the real app UI using demo files. They are not Samsung hardware test results. The Library capture is from the v0.16.32 preview; the layout carries through to v0.16.34.
 
 ## 29-second walkthrough
 
@@ -36,7 +52,7 @@ The comparison is pinned to [upstream `main` at `d9fc7e1`](https://github.com/an
 
 ## Complete feature guide
 
-This guide describes the [v0.16.19 public preview](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.19-tablet-preview) and its [tagged source](https://github.com/ankitchanki/dot-for-tablet/tree/v0.16.19-tablet-preview). Features marked **optional** or **preview** are not always enabled. The public APK is ARM64; Samsung-specific behavior still needs device testing.
+The sections below include the original walkthrough for the [v0.16.19 public preview](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.19-tablet-preview) and its [tagged source](https://github.com/ankitchanki/dot-for-tablet/tree/v0.16.19-tablet-preview). Features marked **optional** or **preview** are not always enabled. The public APK is ARM64; Samsung-specific behavior still needs device testing.
 
 ### First use
 
@@ -107,7 +123,7 @@ Checked December 12, 2026 against the official Android documentation linked belo
 
 This compares documented Android file workflows, not subscription cost or equivalent annotation quality.
 
-## Screenshots
+## Earlier Android emulator screenshots
 
 Captured from a running **v0.16.19 x86-64 Android 10 tablet emulator build** of the pinned source. The PDF shown is a demo document. These are not screenshots from a physical Samsung tablet.
 
