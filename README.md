@@ -1,6 +1,6 @@
 # Dot for Tablet
 
-![Dot for Tablet Library in front, with the notebook reader and PenDock behind](android_tab/screenshots/dot-for-tablet-banner.webp)
+![Dot for Tablet Library in front, with the notebook reader and PenDock behind](android_tab/screenshots/v01634-library-first-banner.webp)
 
 An open-source Android tablet app for handwritten notebooks, PDF study, and reading with notes beside the page. No account is required for the local notebook workflow.
 
