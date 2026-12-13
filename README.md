@@ -10,7 +10,7 @@ An offline notebook and PDF study app for Android tablets. Write with a stylus, 
 
 Public ARM64 APKs labeled **pre-release** are test builds. They install separately from the original dot! app and use separate storage. If you already use this fork's preview, back up your notes and install the newer preview over it rather than uninstalling the old one.
 
-[Current screenshots](#current-tablet-ui) · [Demo](#29-second-walkthrough) · [Upstream comparison](#compared-with-upstream-main) · [Every feature](#complete-feature-guide) · [Android app comparison](#android-note-app-comparison)
+[Current screenshots](#current-tablet-ui) · [Upstream comparison](#compared-with-upstream-main) · [Every feature](#complete-feature-guide) · [Android app comparison](#android-note-app-comparison)
 
 ## Current tablet UI
 
@@ -28,17 +28,6 @@ Category filters, tags, recent reading, and pinned files are visible without a s
 
 These screenshots are rendered by the real app UI using demo files. They are not Samsung hardware test results. The Library capture is from the v0.16.32 preview; the layout carries through to v0.16.34.
 
-## 29-second walkthrough
-
-![Animated Dot for Tablet walkthrough: import a PDF and open its side notes; PenDock setup and export are explained with captions.](android_tab/demo/dot-for-tablet-walkthrough.gif)
-
-[Play or download the MP4](android_tab/demo/dot-for-tablet-walkthrough.mp4?raw=true). This is an animated walkthrough made from actual v0.16.19 Android tablet emulator screenshots, not a live recording of every gesture.
-
-- **0:00–0:06 · Import:** Library → Import → choose your PDF in Android Files.
-- **0:06–0:16 · Study:** tap the folded-corner icon on a PDF page to open its writing sheet. On a wide screen you can read and write side by side.
-- **0:16–0:20 · PenDock guide:** Settings → Writing & S Pen → PenDock. Drag the grip to move it. In the same settings section you can tune pressure sensitivity and stabilisation; there is no separate calibration wizard.
-- **0:20–0:29 · Export guide:** More → Export as PDF; choose all, current, or range. HTML and Markdown export typed notes only.
-
 ## Compared with upstream `main`
 
 The comparison is pinned to [upstream `main` at `d9fc7e1`](https://github.com/anikchand461/dot/commit/d9fc7e1d8193120b641ea4dc7fbc18f336321cda) and the [tablet v0.16.19 source at `257d2b4`](https://github.com/ankitchanki/dot-for-tablet/commit/257d2b4e6846e17a3657a9d10246c67532939cfb). See the [live GitHub comparison](https://github.com/anikchand461/dot/compare/main...ankitchanki:dot-tablet) for later changes.
@@ -52,7 +41,7 @@ The comparison is pinned to [upstream `main` at `d9fc7e1`](https://github.com/an
 
 ## Complete feature guide
 
-The sections below include the original walkthrough for the [v0.16.19 public preview](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.19-tablet-preview) and its [tagged source](https://github.com/ankitchanki/dot-for-tablet/tree/v0.16.19-tablet-preview). Features marked **optional** or **preview** are not always enabled. The public APK is ARM64; Samsung-specific behavior still needs device testing.
+The original reference version for the guide below is the [v0.16.19 public preview](https://github.com/ankitchanki/dot-for-tablet/releases/tag/v0.16.19-tablet-preview) and its [tagged source](https://github.com/ankitchanki/dot-for-tablet/tree/v0.16.19-tablet-preview). Features marked **optional** or **preview** are not always enabled. The public APK is ARM64; Samsung-specific behavior still needs device testing.
 
 ### First use
 
