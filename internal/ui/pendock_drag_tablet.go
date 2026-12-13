@@ -256,7 +256,13 @@ func (a *App) penDockMiniBar(gtx C) D {
 			return a.tabletLibraryBack(g, &a.goHomeBtn, iconGlyph(icons.NavigationChevronLeft), false, false, a.goHome)
 		})
 	}
+	for i := range a.penDock.readerTips {
+		a.penDock.readerTips[i].bounds = image.Rectangle{}
+	}
 	right := recordWidget(gtx, func(g C) D {
+		old := a.deferReaderTips
+		a.deferReaderTips = true
+		defer func() { a.deferReaderTips = old }()
 		g.Constraints.Min = image.Point{}
 		x := 0
 		gap := 8
@@ -264,7 +270,9 @@ func (a *App) penDockMiniBar(gtx C) D {
 			gap = 10
 		}
 		items := make([]layout.FlexChild, 0, 11)
-		add := func(anchor *image.Rectangle, w layout.Widget) {
+		add := func(ix int, anchor *image.Rectangle, label string, w layout.Widget) {
+			tip := &a.penDock.readerTips[ix]
+			tip.label = label
 			if len(items) > 0 {
 				items = append(items, layout.Rigid(func(g C) D {
 					n := g.Dp(unit.Dp(gap))
@@ -274,8 +282,10 @@ func (a *App) penDockMiniBar(gtx C) D {
 			}
 			items = append(items, layout.Rigid(func(g C) D {
 				d := readerControlTile(g, w)
+				tip.bounds = image.Rect(x, 0, x+d.Size.X, d.Size.Y)
+				tip.observe(g, d.Size)
 				if anchor != nil {
-					*anchor = image.Rect(x, 0, x+d.Size.X, d.Size.Y)
+					*anchor = tip.bounds
 				}
 				x += d.Size.X
 				return d
@@ -283,25 +293,25 @@ func (a *App) penDockMiniBar(gtx C) D {
 		}
 		a.readerChrome.display, a.readerChrome.layer, a.exportUI.sharePopover.anchor = image.Rectangle{}, image.Rectangle{}, image.Rectangle{}
 		if headerActions {
-			add(&a.exportUI.sharePopover.anchor, func(g C) D { return a.readerShareButton(g, labels, true) })
-			add(nil, func(g C) D {
+			add(0, &a.exportUI.sharePopover.anchor, "Share as PDF", func(g C) D { return a.readerShareButton(g, labels, true) })
+			add(1, nil, "Search", func(g C) D {
 				if labels {
 					return a.readerTileLabel(g, &a.readerExportUI.search, gSearch, "Search", a.paletteUI.on)
 				}
 				return a.readerSearchControl(g, true)
 			})
-			add(&a.readerChrome.display, a.readerDisplayButton)
+			add(2, &a.readerChrome.display, "Page Style & Display", a.readerDisplayButton)
 		}
-		add(&a.readerChrome.pages, func(g C) D {
+		add(3, &a.readerChrome.pages, "Pages", func(g C) D {
 			if labels {
 				return a.readerTileLabel(g, &a.pagesBtn, gPages, "Pages", a.showPages)
 			}
 			return a.iconBtnFeedback(g, &a.pagesBtn, gPages, a.showPages, "Pages", false)
 		})
 		if headerActions {
-			add(&a.readerChrome.layer, func(g C) D { return a.readerLayersButton(g, labels) })
+			add(4, &a.readerChrome.layer, "Layers", func(g C) D { return a.readerLayersButton(g, labels) })
 		}
-		add(nil, func(g C) D {
+		add(5, nil, "More reader actions", func(g C) D {
 			return a.iconBtnFeedback(g, &a.menuBtn, iconGlyph(icons.NavigationMoreHoriz), a.showMenu, "More reader actions", false)
 		})
 		return row.Layout(g, items...)
@@ -319,14 +329,35 @@ func (a *App) penDockMiniBar(gtx C) D {
 	})
 	left.call.Add(gtx.Ops)
 	x := max(left.dims.Size.X, width-right.dims.Size.X)
-	defer offset(gtx, x, 0).Pop()
+	at := offset(gtx, x, 0)
 	right.call.Add(gtx.Ops)
+	at.Pop()
+	for i := range a.penDock.readerTips {
+		tip := &a.penDock.readerTips[i]
+		if !tip.bounds.Empty() {
+			tip.bounds = tip.bounds.Add(image.Pt(x, 0))
+		}
+	}
 	for _, r := range []*image.Rectangle{&a.readerChrome.pages, &a.readerChrome.display, &a.readerChrome.layer, &a.exportUI.sharePopover.anchor} {
 		if !r.Empty() {
 			*r = r.Add(image.Pt(x, 0))
 		}
 	}
 	return D{Size: image.Pt(width, max(left.dims.Size.Y, right.dims.Size.Y))}
+}
+
+// Draw in pane coordinates so the tooltip can open away from the tablet edge.
+func (a *App) drawReaderHeaderPenTooltip(g C, header image.Rectangle) {
+	if header.Empty() || a.showMenu || a.showPages || a.settingsUI.over {
+		return
+	}
+	for i := range a.penDock.readerTips {
+		tip := &a.penDock.readerTips[i]
+		if tip.hover && !tip.bounds.Empty() {
+			a.drawTabletControlTooltip(g, tip.bounds.Add(header.Min), tip.label)
+			return
+		}
+	}
 }
 
 // Each action has its own silhouette. The gaps have no paint or pointer

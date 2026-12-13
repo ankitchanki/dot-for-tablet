@@ -37,7 +37,7 @@ func TestTabletReaderOneExportChooserPersistsFavorites(t *testing.T) {
 	if !a.readerExportOpen() {
 		t.Fatal("single export action did not open chooser")
 	}
-	for _, label := range []string{"Export PDF", "Export PNG", "Export Markdown", "Export HTML"} {
+	for _, label := range []string{"Export PDF", "Export PNG", "Export Markdown", "Export HTML", "Export PNG ZIP"} {
 		if tabletNamedControl(r, label).Empty() {
 			t.Fatalf("missing format %q", label)
 		}

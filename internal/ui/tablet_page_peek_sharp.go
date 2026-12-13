@@ -56,13 +56,9 @@ func (a *App) requestReaderSharpPeek(gtx C, p *document.Page, space image.Point)
 	generation, snapshot := s.generation, p.Snapshot()
 	a.async(func() func() {
 		defer func() { <-sharpHoverSlot }()
-		var annotated bool
-		for _, l := range snapshot.Layers {
-			annotated = annotated || !l.Hidden && len(l.Items) > 0
-		}
 		var img image.Image
 		var err error
-		if annotated {
+		if pageHasVisiblePreviewInk(snapshot) {
 			img, err = export.SharpPreview(ctx, snapshot, target.X, target.Y)
 		} else {
 			img, err = pdf.RenderPreview(ctx, snapshot.Background.PDFPath, snapshot.Background.PDFPage, target.X, target.Y)

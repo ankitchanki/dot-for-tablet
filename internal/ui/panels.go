@@ -392,6 +392,7 @@ func (a *App) canvasArea(gtx C) D {
 	dock := dockRect
 	if study == nil && compactDock && !inactiveDockPane && !a.focus {
 		dock = atRect(gtx, layout.NW, layout.Inset{Top: edge, Left: edge, Right: edge}, a.penDockMiniBar)
+		a.drawReaderHeaderPenTooltip(gtx, dock)
 		if a.readerChrome.pages.Empty() {
 			a.pagesPopup.anchor = pagesButtonRect(gtx, dock, true)
 		} else {

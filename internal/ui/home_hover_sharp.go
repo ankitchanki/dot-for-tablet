@@ -96,9 +96,23 @@ func sharpHomeImage(ctx context.Context, root, file string, mod time.Time, size 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// A PDF stored in a .dott without visible ink can use the native
+	// PDF renderer directly. No offscreen graphics context is required.
+	if b := page.Background; b.Type == "pdf" && b.PDFPath != "" && !pageHasVisiblePreviewInk(page) {
+		return pdf.RenderPreview(ctx, b.PDFPath, b.PDFPage, size.X, size.Y)
+	}
 	img, err := export.SharpPreview(ctx, page, size.X, size.Y)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
 	return img, err
+}
+
+func pageHasVisiblePreviewInk(p *document.Page) bool {
+	for _, l := range p.Layers {
+		if l != nil && !l.Hidden && len(l.Items) != 0 {
+			return true
+		}
+	}
+	return false
 }

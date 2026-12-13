@@ -330,6 +330,7 @@ func (a *App) setPaperColor(c color.NRGBA, commit bool) {
 }
 
 type App struct {
+	deferReaderTips  bool // top reader controls draw their labels in pane coordinates
 	tabletSession    *tabletSession
 	studyPlanner     studyPlannerState
 	pageNotes        pdfPageNotesState

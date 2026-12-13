@@ -296,7 +296,7 @@ func (a *App) iconBtnFeedbackWithTip(gtx C, c *widget.Clickable, g glyph, active
 		t := op.Offset(image.Pt(off, off)).Push(gtx.Ops)
 		g(gtx, isz, col)
 		t.Pop()
-		if drawTip && tip != "" && c.Hovered() {
+		if drawTip && !a.deferReaderTips && tip != "" && c.Hovered() {
 			a.tooltip(gtx, tip, image.Pt(sz/2, sz+gtx.Dp(6)))
 		}
 		return D{Size: rect.Max}

@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -1061,7 +1062,7 @@ func (c *Canvas) DuplicateSelection() {
 	if c.sel == nil {
 		return
 	}
-	saved := c.clipboard
+	saved := slices.Clone(c.clipboard)
 	c.Copy()
 	c.Paste()
 	c.clipboard = saved

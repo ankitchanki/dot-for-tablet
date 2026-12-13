@@ -22,10 +22,11 @@ import (
 // The dock belongs to the current notebook pane: it never crosses into
 // another app, maps screen coordinates or requires accessibility access.
 type penDockState struct {
-	split   penDockSplit
-	enabled widget.Bool
-	play    widget.Clickable
-	guide   bool
+	readerTips [6]readerPenTip
+	split      penDockSplit
+	enabled    widget.Bool
+	play       widget.Clickable
+	guide      bool
 	penDockGuideState
 	collapsed                        bool
 	buttons, overflow                [dockActionCount]widget.Clickable

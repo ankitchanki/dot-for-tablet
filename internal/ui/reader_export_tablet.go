@@ -20,6 +20,7 @@ const (
 	readerFormatPNG
 	readerFormatMarkdown
 	readerFormatHTML
+	readerFormatPNGZip
 	readerFormatCount
 )
 
@@ -28,6 +29,7 @@ var readerFormats = [readerFormatCount]struct{ name, detail string }{
 	{"PNG", "Current page"},
 	{"Markdown", "Typed text only"},
 	{"HTML", "Typed text only"},
+	{"PNG ZIP", "All pages as numbered images"},
 }
 
 type readerExportState struct {
@@ -38,6 +40,7 @@ type readerExportState struct {
 	entry, back, all, favs, search widget.Clickable
 	selectFormat, star             [readerFormatCount]widget.Clickable
 	open, headerActions            bool
+	pngZipBusy                     bool
 }
 
 var readerFullStar = iconGlyph(icons.ToggleStar)
@@ -166,6 +169,8 @@ func (a *App) chooseReaderExport(format int) {
 		a.exportPDF()
 	case readerFormatPNG:
 		a.exportPNG()
+	case readerFormatPNGZip:
+		a.exportReaderPNGZip()
 	case readerFormatMarkdown:
 		a.exportTypedNotes(".md")
 	case readerFormatHTML:

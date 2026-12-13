@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"gioui.org/f32"
@@ -152,14 +154,18 @@ func (a *App) homePenPreviewEnd(gtx C, blocked bool) {
 		gtx.Execute(op.InvalidateCmd{At: deadline})
 		return
 	}
-	rect := homePenPreviewRect(size, p.at, gtx.Dp(10), gtx.Dp(24), gtx.Dp(344), gtx.Dp(514))
+	maxW, maxH := 344, 514
+	if homePreviewIsPDF(p.note, p) {
+		maxW, maxH = 410, 620
+	}
+	rect := homePenPreviewRect(size, p.at, gtx.Dp(10), gtx.Dp(24), gtx.Dp(unit.Dp(maxW)), gtx.Dp(unit.Dp(maxH)))
 	if rect.Empty() {
 		return
 	}
 	p.visible = true
 	// Use the viewport's A4 budget rather than the current cursor-side
 	// width, so moving within one card does not restart the raster.
-	budget := fittedHoverPaper(image.Pt(min(gtx.Dp(330), size.X/2), min(gtx.Dp(456), size.Y*82/100)), f32.Point{})
+	budget := fittedHoverPaper(image.Pt(min(gtx.Dp(unit.Dp(maxW-14)), size.X/2), min(gtx.Dp(unit.Dp(maxH-58)), size.Y*82/100)), f32.Point{})
 	a.requestSharpHomePreview(gtx, p.note, budget)
 	a.drawHomePenPreview(gtx, p.note, rect)
 }
@@ -182,6 +188,7 @@ func homePenPreviewRect(window, pos image.Point, edge, gap, maxWidth, maxHeight 
 // Paint only; the content card still owns tap and long-press.
 func (a *App) drawHomePenPreview(gtx C, n *noteInfo, area image.Rectangle) {
 	p := &a.homeUI.penPreview
+	isPDF := homePreviewIsPDF(n, p)
 	ready := p.sharpSize.X > 0 && p.sharpSize.Y > 0
 	sz := p.sharpSize
 	if !ready {
@@ -203,6 +210,10 @@ func (a *App) drawHomePenPreview(gtx C, n *noteInfo, area image.Rectangle) {
 	switch {
 	case ready:
 		paintHoverRaster(gtx, pic, p.sharpImage, sz)
+	case isPDF && sz.X > 0 && sz.Y > 0:
+		// Fill the paper with the cached full page immediately. The sharp
+		// raster replaces it, without a tiny inset or an empty white flash.
+		paintHoverRaster(gtx, pic, n.thumb, sz)
 	case p.sharpLoading:
 		t := offset(gtx, pic.Min.X, pic.Min.Y)
 		g := gtx
@@ -254,4 +265,8 @@ func (a *App) drawHomePenPreview(gtx C, n *noteInfo, area image.Rectangle) {
 	meta := material.Body2(a.th, kind)
 	meta.Color, meta.TextSize, meta.MaxLines = rgb(0x62594e), unit.Sp(10), 1
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(title.Layout), layout.Rigid(meta.Layout))
+}
+
+func homePreviewIsPDF(n *noteInfo, p *homePenPreview) bool {
+	return n.pdf || strings.EqualFold(filepath.Ext(n.path), ".pdf")
 }
