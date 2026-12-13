@@ -78,8 +78,8 @@ func reserveNotebookSave(path string) func(*document.Document) error {
 			err = os.MkdirAll(filepath.Dir(path), 0755)
 		}
 
-		// Only serialize the actual file publication for the same path;
-		// the same .tmp file must never have two simultaneous writers.
+		// Encode concurrently, but serialize publication so an older
+		// snapshot can never overwrite a newer successful save.
 		s.publish.Lock()
 		defer s.publish.Unlock()
 		if ticket < s.committed {
