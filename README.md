@@ -1,6 +1,6 @@
 # Dot for Tablet
 
-![Dot for Tablet: a PDF beside its notes workspace, shown in the running Android app](android_tab/screenshots/dot-for-tablet-banner.webp)
+![Dot for Tablet: current notebook reader and tablet Library, shown with the new launcher icon](android_tab/screenshots/dot-for-tablet-banner.webp)
 
 An offline notebook and PDF study app for Android tablets. Write with a stylus, read with notes beside the page, and keep your files local. No account is required.
 
