@@ -30,8 +30,8 @@ var guideReplay = iconGlyph(icons.AVReplay)
 
 var penDockSteps = [...]string{
 	"Tap the three dots to open PenDock. Drag its grip to change sides.",
-	"Tap Pen again for the edge wheel. Tap an icon for more choices.",
-	"Swipe the arc to browse. Use Highlighter to mark a line.",
+	"Tap Pen, then choose a nib to open its size, pattern and color.",
+	"Swipe an arc to browse. Color opens swatches and a custom picker.",
 	"Choose Eraser to remove ink.",
 	"Undo restores the erased stroke.",
 	"Redo applies the erasure again.",
@@ -222,7 +222,7 @@ func (a *App) penDockScene(gtx C, step int, frac float32) {
 		}
 		return
 	}
-	for i, g := range [...]glyph{gPen, gHighlight, gEraser, gUndo, gRedo, gMinus} {
+	for i, g := range [...]glyph{gTabletPen, gTabletHighlight, gTabletEraser, gUndo, gRedo, gMinus} {
 		y := cy + (2*i-5)*row/2
 		colour := cText
 		if i == step-1 {

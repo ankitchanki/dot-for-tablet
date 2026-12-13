@@ -54,7 +54,8 @@ var pdfs = struct {
 	// were last used; writing in another window must not push them out.
 	// (Weak, so a closed window's canvas can go.)
 	shown map[weak.Pointer[Canvas]]map[pdfKey]bool
-}{m: map[pdfKey]*pdfEntry{}, shown: map[weak.Pointer[Canvas]]map[pdfKey]bool{}}
+	peek  map[weak.Pointer[Canvas]]pdfKey
+}{m: map[pdfKey]*pdfEntry{}, shown: map[weak.Pointer[Canvas]]map[pdfKey]bool{}, peek: map[weak.Pointer[Canvas]]pdfKey{}}
 
 var dpiSteps = []int{72, 108, 144, 216, 288}
 
@@ -117,6 +118,38 @@ func (c *Canvas) wantPDF(key pdfKey, scale float32) {
 	}
 }
 
+// RequestPagePreview asks for just the hovered PDF's bounded raster, reusing
+// the normal render lane and cache. This does not move the page on screen.
+func (c *Canvas) RequestPagePreview(p *document.Page) {
+	pdfs.Lock()
+	defer pdfs.Unlock()
+	owner := weak.Make(c)
+	if p == nil || p.Background.Type != "pdf" || p.Background.PDFPath == "" {
+		delete(pdfs.peek, owner)
+		return
+	}
+	b := p.Background
+	key := pdfKey{b.PDFPath, b.PDFPage}
+	if pdfs.peek[owner] != key {
+		for k := range pdfs.peek {
+			if k.Value() == nil {
+				delete(pdfs.peek, k)
+			}
+		}
+		pdfs.peek[owner] = key
+	}
+	e := pdfs.m[key]
+	if e == nil {
+		e = &pdfEntry{}
+		pdfs.m[key] = e
+	}
+	e.lastUsed = c.shared
+	if e.pix == nil && e.pending == 0 && !e.failed && !e.previewFailed {
+		e.pending = pdfMovingPreview
+		go renderPDF(key, pdfMovingPreview, c.Wake, false)
+	}
+}
+
 // A fling can queue several expensive renders, then stop before the frame
 // counter expires them. On tablets keep only the latest requested
 // resolution of pages still visible in at least one pane. Caller holds pdfs.
@@ -133,6 +166,13 @@ func queuedPDFNeeded(key pdfKey, e *pdfEntry, dpi int) bool {
 	for c, shown := range pdfs.shown {
 		if shown[key] && c.Value() != nil {
 			return true
+		}
+	}
+	if dpi == pdfMovingPreview {
+		for c, peek := range pdfs.peek {
+			if peek == key && c.Value() != nil {
+				return true
+			}
 		}
 	}
 	return false
@@ -236,10 +276,28 @@ func (c *Canvas) syncPDFs(visible []*document.Page) (repaint bool) {
 		c.planPDFWarmup(visible, shown)
 	}
 	finished := map[pdfKey]bool{}
-	for k, e := range pdfs.m {
-		if e.gen != c.pdfSeen[k] {
-			c.pdfSeen[k] = e.gen
-			finished[k] = true
+	if tabletScroll {
+		// Look up only the viewport's generations. An off-screen
+		// completion is picked up when its page becomes visible.
+		// Neither long PDFs nor unrelated cached documents should
+		// add UI work while a finger is moving.
+		for k := range c.pdfSeen {
+			if !shown[k] {
+				delete(c.pdfSeen, k)
+			}
+		}
+		for k := range shown {
+			if e := pdfs.m[k]; e != nil && e.gen != c.pdfSeen[k] {
+				c.pdfSeen[k] = e.gen
+				finished[k] = true
+			}
+		}
+	} else {
+		for k, e := range pdfs.m {
+			if e.gen != c.pdfSeen[k] {
+				c.pdfSeen[k] = e.gen
+				finished[k] = true
+			}
 		}
 	}
 	jobs, dropped := evictPDFs(c.shared)
@@ -252,7 +310,11 @@ func (c *Canvas) syncPDFs(visible []*document.Page) (repaint bool) {
 	if len(finished) == 0 {
 		return
 	}
-	for _, p := range c.Doc.Pages {
+	pages := c.Doc.Pages
+	if tabletScroll {
+		pages = visible
+	}
+	for _, p := range pages {
 		if b := p.Background; b.Type == "pdf" && finished[pdfKey{b.PDFPath, b.PDFPage}] {
 			p.Touch() // re-record with the new image
 			repaint = repaint || shown[pdfKey{b.PDFPath, b.PDFPage}]

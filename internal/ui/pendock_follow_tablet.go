@@ -18,11 +18,9 @@ func (a *App) penDockFollowRows(r []setting) []setting {
 	r = append(r, setting{"Follow pen", "Moves after repeated stylus writing on one side. Drag the grip to take over.", func(g C) D {
 		return a.onOff(g, &a.penDock.follow, "Follow pen")
 	}})
-	if launchCirclet != nil {
-		r = append(r, setting{"Circle to Search shortcut", "One tap from PenDock. Requires the Circlet companion app.", func(g C) D {
-			return a.onOff(g, &a.penDock.circlet, "Circle to Search shortcut")
-		}})
-	}
+	r = append(r, setting{"Floating writing tools", "Shows a small, draggable tray after you pause writing with the stylus.", func(g C) D {
+		return a.onOff(g, &a.penDock.writingOpt, "Floating writing tools")
+	}})
 	return r
 }
 

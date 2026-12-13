@@ -37,13 +37,36 @@ func DrawPageWith(ops *op.Ops, p *document.Page, skip map[document.Item]bool, sh
 // minSeg pt are merged. Pages shown small (zoomed out, thumbnails) don't
 // need detail finer than a pixel, and skipping it saves memory and GPU.
 func DrawPageLOD(ops *op.Ops, p *document.Page, skip map[document.Item]bool, sh *text.Shaper, minSeg float32) {
+	drawPageLOD(ops, p, skip, sh, minSeg, nil)
+}
+
+// DrawPagePreviewLOD composites a private, caller-owned PDF raster without
+// installing it in the reader texture cache.
+func DrawPagePreviewLOD(ops *op.Ops, p *document.Page, sh *text.Shaper, minSeg float32, pdfRaster *image.RGBA) {
+	var overlay func(*op.Ops)
+	if pdfRaster != nil && !pdfRaster.Bounds().Empty() {
+		inkOnClear(pdfRaster)
+		overlay = func(ops *op.Ops) {
+			b := pdfRaster.Bounds()
+			t := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(p.Width/float32(b.Dx()), p.Height/float32(b.Dy())))).Push(ops)
+			defer t.Pop()
+			im := paint.NewImageOp(pdfRaster)
+			im.Filter = paint.FilterLinear
+			im.Add(ops)
+			paint.PaintOp{}.Add(ops)
+		}
+	}
+	drawPageLOD(ops, p, nil, sh, minSeg, overlay)
+}
+
+func drawPageLOD(ops *op.Ops, p *document.Page, skip map[document.Item]bool, sh *text.Shaper, minSeg float32, pdfOverlay func(*op.Ops)) {
 	under, over := p.SplitHighlights(func(it document.Item) bool { return skip[it] })
 	draw := func(items []document.Item) {
 		for _, it := range items {
 			drawItem(ops, it, sh, minSeg)
 		}
 	}
-	DrawBackgroundUnder(ops, p, func(ops *op.Ops) { draw(under) })
+	drawBackgroundUnder(ops, p, func(ops *op.Ops) { draw(under) }, pdfOverlay)
 	defer pushBox(ops, 0, 0, p.Width, p.Height).Pop()
 	draw(over)
 }
@@ -58,6 +81,10 @@ func DrawBackground(ops *op.Ops, p *document.Page) { DrawBackgroundUnder(ops, p,
 // (see inkOnClear) so the words show through the highlight; on top of
 // paper, ruling and pictures.
 func DrawBackgroundUnder(ops *op.Ops, p *document.Page, under func(*op.Ops)) {
+	drawBackgroundUnder(ops, p, under, nil)
+}
+
+func drawBackgroundUnder(ops *op.Ops, p *document.Page, under, pdfOverlay func(*op.Ops)) {
 	paper := p.Background.Color
 	if p.Background.Type == "pdf" {
 		paper = document.White // the PDF is drawn on clear: it shows as it was printed
@@ -74,7 +101,11 @@ func DrawBackgroundUnder(ops *op.Ops, p *document.Page, under func(*op.Ops)) {
 			under(ops)
 			under = nil
 		}
-		drawPDFBackground(ops, p)
+		if pdfOverlay != nil {
+			pdfOverlay(ops)
+		} else {
+			drawPDFBackground(ops, p)
+		}
 	case "pixmap":
 		drawImageBackground(ops, p)
 	}

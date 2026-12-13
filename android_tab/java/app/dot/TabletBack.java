@@ -6,8 +6,8 @@ import android.window.BackEvent;
 import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedDispatcher;
 
-// Only Settings and its guide own a callback. With no callback registered
-// Android itself can preview the launcher or previous task.
+// Go binds a callback only while it owns a valid Back destination. Android
+// previews the launcher or previous task when no callback is registered.
 public final class TabletBack {
     private static native void change(int token, float progress, boolean commit);
 

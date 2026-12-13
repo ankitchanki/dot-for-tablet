@@ -455,3 +455,12 @@ func TestTabletDiagnosticsWindowPhasesFromSettingsAndPDFTouch(t *testing.T) {
 		t.Fatal("resource-only recording enabled display metrics")
 	}
 }
+
+func TestTabletDiagnosticPriorExitFiltersPrivateText(t *testing.T) {
+	if got := previousExitSummary("native_crash"); got != "android_previous_exit_last_30_minutes=native_crash\n" {
+		t.Fatalf("missing exit category: %q", got)
+	}
+	if got := previousExitSummary("file=private PDF; PID=55"); got != "" {
+		t.Fatalf("diagnostic exported unrecognized text: %q", got)
+	}
+}

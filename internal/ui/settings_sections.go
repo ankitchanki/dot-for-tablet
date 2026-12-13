@@ -35,7 +35,7 @@ func (a *App) splitSettings(gtx C, sections []settingsSection, body layout.Widge
 				return a.pageTitle(gtx, "Settings", "", nil)
 			}
 			return a.pageTitle(gtx, "Settings", "", func(gtx C) D {
-				return a.iconBtn(gtx, &s.close, gClose, false, "Close settings")
+				return a.iconBtnFeedback(gtx, &s.close, gClose, false, "Close settings", false)
 			})
 		})
 	}
@@ -50,7 +50,13 @@ func (a *App) splitSettings(gtx C, sections []settingsSection, body layout.Widge
 		return a.scroll(&s.sectionList).Layout(gtx, len(sections), func(gtx C, i int) D {
 			section := sections[i]
 			return layout.Inset{Left: 10, Right: 8, Bottom: 4}.Layout(gtx, func(gtx C) D {
-				return a.sideRow(gtx, &s.sections[i], section.icon, section.title, false, sideLook{on: i == s.section})
+				tag := settingsHoverTag{category: true, row: settingsRowID{name: section.title}}
+				if s.hover.over(gtx, tag) && i != s.section {
+					paintSettingsHover(gtx, image.Pt(gtx.Constraints.Max.X, gtx.Dp(32)))
+				}
+				d := a.sideRow(gtx, &s.sections[i], section.icon, section.title, false, sideLook{on: i == s.section})
+				settingsHoverArea(gtx, tag, d.Size)
+				return d
 			})
 		})
 	}

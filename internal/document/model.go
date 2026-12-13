@@ -27,11 +27,12 @@ const (
 
 // Stroke is an immutable-once-committed ink stroke.
 type Stroke struct {
-	Tool   Tool
-	Color  color.NRGBA
-	Width  float32     // nominal width in pt
-	Points []f32.Point // page-local coordinates in pt
-	Widths []float32   // optional per-point width (pressure); nil = constant Width
+	Tool     Tool
+	Favorite bool // a saved line in the PDF highlight index
+	Color    color.NRGBA
+	Width    float32     // nominal width in pt
+	Points   []f32.Point // page-local coordinates in pt
+	Widths   []float32   // optional per-point width (pressure); nil = constant Width
 	// Fill paints the inside of the (closed) stroke; Fill.A == 0 means none.
 	Fill color.NRGBA
 	// Style is the line pattern: "" (solid), "dash", "dot" or "dashdot".
@@ -168,11 +169,12 @@ type Layer struct {
 type Style string
 
 const (
-	StylePlain  Style = "plain"
-	StyleRuled  Style = "ruled"  // horizontal lines
-	StyleLined  Style = "lined"  // horizontal lines + margin
-	StyleGraph  Style = "graph"  // square grid
-	StyleDotted Style = "dotted" // dot grid
+	StylePlain        Style = "plain"
+	StyleStudyMargins Style = "study-margins" // blank paper with three writing guides
+	StyleRuled        Style = "ruled"         // horizontal lines
+	StyleLined        Style = "lined"         // horizontal lines + margin
+	StyleGraph        Style = "graph"         // square grid
+	StyleDotted       Style = "dotted"        // dot grid
 )
 
 var Styles = []Style{StylePlain, StyleRuled, StyleLined, StyleGraph, StyleDotted}
@@ -181,6 +183,8 @@ type Background struct {
 	Type  string // "solid", "pdf", "pixmap"
 	Style Style
 	Color color.NRGBA
+	// GridStep is a Dot setting for graph/dotted paper, in PDF points. Zero uses the default.
+	GridStep float32
 	// PDF backgrounds: the file and 0-based page shown behind the ink.
 	PDFPath string
 	PDFPage int
@@ -200,9 +204,10 @@ type Page struct {
 	// cropped to their content.
 	Infinite bool
 	// ID names the page for links to it; given when first linked to.
-	ID         string
-	Background Background
-	Layers     []*Layer
+	ID                 string
+	Background         Background
+	ReviewedTranscript string // manually typed page notes, not OCR output
+	Layers             []*Layer
 	// Version increments on every change; renderers use it to invalidate caches.
 	Version uint64
 }
@@ -218,7 +223,7 @@ func (p *Page) TopLayer() *Layer {
 }
 
 func (p *Page) Clone() *Page {
-	c := &Page{Width: p.Width, Height: p.Height, Background: p.Background, Infinite: p.Infinite} // a new ID, if linked to
+	c := &Page{Width: p.Width, Height: p.Height, Background: p.Background, Infinite: p.Infinite, ReviewedTranscript: p.ReviewedTranscript} // a new ID, if linked to
 	c.Background.Raw = append([]xml.Attr(nil), p.Background.Raw...)
 	for _, l := range p.Layers {
 		nl := &Layer{Name: l.Name, Hidden: l.Hidden, Active: l.Active}

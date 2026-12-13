@@ -78,9 +78,9 @@ func readPDFPageNotes(path string) (*document.Document, error) {
 	if d != nil {
 		return d, nil
 	}
-	// Always start with actual blank A4, not a template containing images.
+	// Start with blank A4 and three paper guides, never change an existing note.
 	a4 := document.PaperSizes[0]
-	d = &document.Document{Pages: []*document.Page{document.NewPage(a4.W, a4.H, document.StylePlain, document.White)}}
+	d = &document.Document{Pages: []*document.Page{document.NewPage(a4.W, a4.H, document.StyleStudyMargins, document.White)}}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}

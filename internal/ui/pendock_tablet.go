@@ -4,6 +4,7 @@ package ui
 
 import (
 	"image"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -27,20 +28,20 @@ type penDockState struct {
 	guide   bool
 	penDockGuideState
 	collapsed                        bool
-	buttons                          [9]widget.Clickable
-	circlet                          widget.Bool
+	buttons, overflow                [dockActionCount]widget.Clickable
+	topTools                         bool
+	topToolMask                      uint32
 	fullTools                        bool
 	navSettings, navTools, hideTools widget.Clickable
-	follow                           widget.Bool
+	follow, writingOpt               widget.Bool
+	writing                          penDockWritingTray
 	followState                      penDockFollow
 	drag                             penDockDrag
 	wheel                            penDockWheel
 	gripRect, railRect               image.Rectangle
+	fadeAt                           time.Time
+	fadeWriting                      bool
 }
-
-// A platform launcher, wired only in the Android tablet build. It reports
-// whether Android accepted the handoff, not what Circlet subsequently opened.
-var launchCirclet func() bool
 
 var (
 	penDockExpand  = iconGlyph(icons.NavigationMoreHoriz)
@@ -65,21 +66,19 @@ func (a *App) penDockControls(gtx C) D {
 
 func (a *App) penDockSettingsClicks(gtx C) {
 	p := &a.penDock
-	if launchCirclet != nil && p.circlet.Update(gtx) {
-		prior := a.cfg.PenDockCirclet
-		a.cfg.PenDockCirclet = p.circlet.Value
-		if err := settings.Save(a.collectSettings()); err != nil {
-			a.cfg.PenDockCirclet, p.circlet.Value = prior, prior
-			a.notify("Couldn't save the Circlet shortcut preference")
-		} else {
-			for _, other := range []*App{p.split.peer, a.pane, a.pageNotesParent} {
-				if other != nil {
-					other.cfg.PenDockCirclet = a.cfg.PenDockCirclet
-				}
+	if p.writingOpt.Update(gtx) {
+		a.cfg.PenDockWritingTray = p.writingOpt.Value
+		for _, other := range []*App{a, a.penDock.split.peer, a.pane, a.pageNotesParent} {
+			if other != nil {
+				other.cfg.PenDockWritingTray = a.cfg.PenDockWritingTray
+				other.syncPenDockWritingTray()
 			}
 		}
+		if err := settings.Save(a.collectSettings()); err != nil {
+			a.notify("Couldn't save Floating writing tools preference.")
+		}
 	} else {
-		p.circlet.Value = a.cfg.PenDockCirclet
+		p.writingOpt.Value = a.cfg.PenDockWritingTray
 	}
 	if p.follow.Update(gtx) {
 		a.cfg.PenDockFollow = p.follow.Value
@@ -98,6 +97,10 @@ func (a *App) penDockSettingsClicks(gtx C) {
 			peer.penDock.collapsed, peer.penDock.fullTools, peer.penDock.wheel.open = false, false, false
 		}
 		p.collapsed, p.fullTools, p.wheel.open = false, false, false
+		a.syncPenDockWritingTray()
+		if peer := p.split.peer; peer != nil {
+			peer.syncPenDockWritingTray()
+		}
 		err := settings.Save(a.collectSettings())
 		kind := "pendock.off"
 		if a.cfg.PenDock {
@@ -130,8 +133,12 @@ func (a *App) showPenDockGuide(gtx C) {
 
 func (a *App) penDockKey(e key.Event) bool {
 	if !a.penDock.guide {
+		if a.penDock.writing.visible && e.State == key.Press && e.Name == key.NameEscape {
+			a.penDock.writing.dismiss()
+			return true
+		}
 		if a.penDock.wheel.open && e.State == key.Press && e.Name == key.NameEscape {
-			a.penDock.wheel.open = false
+			a.penDock.wheel.back()
 			return true
 		}
 		return false
@@ -147,11 +154,11 @@ func (a *App) penDockKey(e key.Event) bool {
 // the other actions on the right.
 func (a *App) penDockAvailable(gtx C) bool {
 	return a.cfg.PenDock && !a.penDockInactive() && !a.home && a.loading == "" && !a.focus &&
-		!a.showMenu && !a.showStyle && !a.showPages && !a.showSetup &&
+		!a.showMenu && !a.showStyle && !a.showSetup &&
 		!a.showHelp && !a.settingsUI.over && !a.penDock.guide &&
 		!a.tourUI.on && !a.paletteUI.on && !a.stickerUI.on && !a.exportUI.on &&
 		!a.linkUI.on && !a.findUI.on && !a.pdfSticky.show && !a.cv.ZoomWindowOn() && !a.cv.HasSelection() &&
-		!a.cv.Picking() && !a.typing(gtx)
+		!a.cv.Picking() && (!a.typing(gtx) || a.penDockTyping(gtx))
 }
 
 const (
@@ -163,7 +170,14 @@ const (
 	dockHide
 	dockShow
 	dockSticky
-	dockCirclet
+	dockLasso
+	dockShape
+	dockText
+	dockArrow
+	dockFill
+	dockLaser
+	dockPan
+	dockActionCount
 )
 
 // Use dot's own pen choices, history and colour bar, not simulated taps.
@@ -187,20 +201,31 @@ func (a *App) penDockAction(i int) {
 			a.penDock.wheel.open = false
 			a.cv.SetTool(t)
 			a.arrowSel, a.cv.SelectBox = false, false
+			if t == canvas.Pen {
+				a.penDockToggleWheel(false)
+			}
+		}
+	case dockArrow:
+		a.penDock.wheel.open = false
+		if a.cv.Tool == canvas.Select && a.arrowSel {
+			a.showStyle = !a.showStyle
+		} else {
+			a.pickArrow()
+		}
+	case dockLasso, dockShape, dockText, dockFill, dockLaser, dockPan:
+		a.penDock.wheel.open = false
+		t, _ := dockDrawingTool(i)
+		if a.toolActive(t) {
+			a.showStyle = !a.showStyle
+		} else {
+			a.cv.SetTool(t)
+			a.arrowSel, a.cv.SelectBox = false, false
+			a.showStyle = t == canvas.Shape || t == canvas.Fill
 		}
 	case dockUndo:
 		a.undo()
 	case dockRedo:
 		a.redo()
-	case dockCirclet:
-		a.penDock.wheel.open = false
-		if launchCirclet != nil && a.cfg.PenDockCirclet {
-			ok := launchCirclet()
-			diagnosticPenDockEvent("pendock.circlet.launch", !ok)
-			if !ok {
-				a.notify("Couldn't open Circlet. Check that Circlet Lite is installed and enabled.")
-			}
-		}
 	case dockHide:
 		a.penDock.wheel.open = false
 		a.penDock.collapsed = true
@@ -238,59 +263,62 @@ func penDockBoundsFor(gtx C, margin unit.Dp, count int) (layout.Axis, image.Rect
 	return axis, area
 }
 
+func (a *App) penDockRailRect() image.Rectangle { return a.penDock.railRect.Union(a.penDock.gripRect) }
+
 func (a *App) penDockView(gtx C) {
 	a.penDockIn(gtx, 76, a.inSplit && a.isPane)
 }
 
 func (a *App) penDockIn(gtx C, margin unit.Dp, right bool) {
-	if !a.penDockAvailable(gtx) {
-		a.penDock.wheel.open = false
-		a.penDock.drag = penDockDrag{}
-		a.penDock.railRect, a.penDock.gripRect = image.Rectangle{}, image.Rectangle{}
-		return
-	}
 	p := &a.penDock
-	var actions [8]int
-	geometry := func() (layout.Axis, image.Rectangle, bool) {
-		count := a.penDockSlots()
-		axis, area := penDockBoundsFor(gtx, margin, count)
-		add := a.penDockHasCirclet()
-		if area.Empty() && add { // the optional slot must never hide the core tools
-			axis, area = penDockBoundsFor(gtx, margin, count-1)
-			add = false
+	// Compute for the full pane even while the reader's More menu is
+	// open. It lists only tools that did not fit in a top-docked rail.
+	baseAxis, baseArea := penDockBoundsFor(gtx, margin, a.penDockSlots())
+	canTop := penDockTopFits(gtx, baseArea, dockTopCoreCount)
+	p.topTools = canTop && a.penDockEdge(right) == "top"
+	var actions [dockActionCount]int
+	var count int
+	fill := func() {
+		p.topToolMask = 0
+		switch {
+		case p.topTools:
+			n := max(0, (baseArea.Dx()-2*gtx.Dp(6))/scaled(gtx, 44.0/36).Dp(36))
+			count = a.penDockTopActions(&actions, n)
+			for _, id := range actions[:count] {
+				p.topToolMask |= 1 << id
+			}
+		default:
+			actions = [dockActionCount]int{dockPen, dockHighlight, dockErase, dockUndo, dockRedo, dockHide}
+			count = 6
+			if a.cv.CanAddPDFSticky() {
+				actions[count] = dockSticky
+				count++
+			}
+
 		}
-		return axis, area, add
-	}
-	fill := func(add bool) int {
 		if p.collapsed {
-			actions[0] = dockShow
-			return 1
+			actions[0], count = dockShow, 1
 		}
-		actions = [8]int{dockPen, dockHighlight, dockErase, dockUndo, dockRedo, dockHide}
-		n := 6
-		if a.cv.CanAddPDFSticky() {
-			actions[n] = dockSticky
-			n++
-		}
-		if add {
-			actions[n] = dockCirclet
-			n++
-		}
-		return n
 	}
-	axis, area, add := geometry()
-	count := fill(add)
-	if area.Empty() {
+	fill()
+	if !a.penDockAvailable(gtx) || baseArea.Empty() {
+		p.writing.reset()
+		p.wheel.open = false
+		p.drag = penDockDrag{}
+		p.railRect, p.gripRect = image.Rectangle{}, image.Rectangle{}
 		return
+	}
+	axis, area := baseAxis, baseArea
+	if p.topTools {
+		axis = layout.Horizontal
+		if p.fullTools {
+			p.fullTools = false
+			gtx.Execute(op.InvalidateCmd{})
+		}
 	}
 	for _, i := range actions[:count] {
 		if p.buttons[i].Clicked(gtx) {
-			if i == dockSticky {
-				diagnosticPenDockEvent("pendock.sticky.add", false)
-				a.startPDFSticky(gtx)
-			} else {
-				a.penDockAction(i)
-			}
+			a.penDockActivate(gtx, i)
 			gtx.Execute(op.InvalidateCmd{})
 			if a.showStyle {
 				return
@@ -298,22 +326,27 @@ func (a *App) penDockIn(gtx C, margin unit.Dp, right bool) {
 			break
 		}
 	}
-	axis, area, add = geometry()
-	count = fill(add)
-	if area.Empty() {
+	if a.layoutPenDockWritingTray(gtx, axis, actions[:count]) {
 		return
 	}
-	glyphs := [...]glyph{dockTipGlyph(a.cv.PenStyle, a.cv.PenColor), dockHighlighterGlyph(a.cv.HighlighterColor), gEraser, gUndo, gRedo, gMinus, penDockExpand, gPDFSticky, gSearch}
-	labels := [...]string{"Pen", "Highlighter", "Eraser", "Undo", "Redo", "Collapse PenDock", "Open PenDock", "Add sticky note", "Circle to Search via Circlet"}
+	// Expansion or collapse may change the set of controls mid-frame.
+	fill()
+	hoverIndex := -1
 	g := gtx
 	g.Constraints = layout.Constraints{Max: area.Size()}
 	bar := recordWidget(g, func(gtx C) D {
 		return layout.Inset{Top: 4, Bottom: 4, Left: 5, Right: 5}.Layout(gtx, func(gtx C) D {
-			var parts [8]layout.FlexChild
+			var parts [dockActionCount]layout.FlexChild
 			for n, i := range actions[:count] {
 				parts[n] = layout.Rigid(func(gtx C) D {
-					active := i <= dockErase && a.toolActive([...]canvas.Tool{canvas.Pen, canvas.Highlighter, canvas.Eraser}[i])
-					return a.iconBtnFeedback(scaled(gtx, 44.0/36), &p.buttons[i], glyphs[i], active, labels[i], false)
+					t, ok := dockDrawingTool(i)
+					active := ok && a.toolActive(t) || i == dockArrow && a.cv.Tool == canvas.Select && a.arrowSel
+					btn := &p.buttons[i]
+					dims := a.iconBtnFeedbackWithTip(scaled(gtx, 44.0/36), btn, penDockGlyphs[i], active, penDockLabels[i], false, false)
+					if btn.Hovered() && !btn.Pressed() {
+						hoverIndex = n
+					}
+					return dims
 				})
 			}
 			return layout.Flex{Axis: axis, Alignment: layout.Middle}.Layout(gtx, parts[:count]...)
@@ -326,10 +359,15 @@ func (a *App) penDockIn(gtx C, margin unit.Dp, right bool) {
 	rect := image.Rectangle{Min: pos, Max: pos.Add(bar.dims.Size)}
 	p.railRect = rect
 	rightEdge := rect.Min.X+rect.Dx()/2 > gtx.Constraints.Max.X/2
-	a.penDockWheelView(gtx, rect, rightEdge)
+	penDockSnapGuides(gtx, area, p.drag, canTop)
+	if axis == layout.Vertical {
+		a.penDockWheelView(gtx, rect, rightEdge)
+	}
 	corner := gtx.Dp(14)
 	r := clip.RRect{Rect: rect, SE: corner}
-	if rightEdge {
+	if axis == layout.Horizontal {
+		r = clip.UniformRRect(rect, corner)
+	} else if rightEdge {
 		r = clip.RRect{Rect: rect, SW: corner}
 	}
 	if p.collapsed {
@@ -339,19 +377,37 @@ func (a *App) penDockIn(gtx C, margin unit.Dp, right bool) {
 			r.NE = corner
 		}
 	}
+	// Fade only the edge rail during actual stylus handwriting, not the menus.
+	opacity := a.penDockWritingOpacity(gtx, axis == layout.Vertical && a.cv.StylusWritingActive())
+	dim := paint.PushOpacity(gtx.Ops, opacity)
 	paint.FillShape(gtx.Ops, cSurface, r.Op(gtx.Ops))
 	block(gtx, rect, 0)
-	a.penDockGrip(gtx, axis, rect, area)
+	a.penDockGrip(gtx, axis, rect, area, canTop)
 	{
 		t := op.Offset(pos).Push(gtx.Ops)
 		bar.call.Add(gtx.Ops)
 		t.Pop()
 	}
+	dim.Pop()
+	if axis == layout.Horizontal {
+		// In a short pane the wheel and horizontal rail may intersect.
+		// Give visible arc controls priority over the rail underneath.
+		a.penDockWheelView(gtx, rect, rightEdge)
+	}
+	if p.wheel.open && p.wheel.picker != nil {
+		a.dockColorPicker(gtx, &p.wheel)
+	}
+	if hoverIndex >= 0 && !p.drag.down && !p.wheel.open && !a.showPages && opacity > .95 {
+		offset := image.Pt(gtx.Dp(5), gtx.Dp(4))
+		cell := scaled(gtx, 44.0/36).Dp(36)
+		if axis == layout.Horizontal {
+			offset.X += hoverIndex * cell
+		} else {
+			offset.Y += hoverIndex * cell
+		}
+		a.drawPenDockTooltip(gtx, rect.Min.Add(offset), cell, axis, rightEdge, penDockTipLabel(actions[hoverIndex]))
+	}
 	a.diagnosticPenDockDraw(p.collapsed)
-}
-
-func (a *App) penDockHasCirclet() bool {
-	return launchCirclet != nil && a.cfg.PenDockCirclet
 }
 
 func (a *App) penDockSlots() int {
@@ -359,8 +415,21 @@ func (a *App) penDockSlots() int {
 	if a.cv.CanAddPDFSticky() {
 		count++
 	}
-	if a.penDockHasCirclet() {
-		count++
-	}
 	return count
+}
+
+func (a *App) penDockWritingOpacity(g C, writing bool) float32 {
+	p := &a.penDock
+	if writing != p.fadeWriting {
+		p.fadeWriting, p.fadeAt = writing, g.Now
+	}
+	const fadeFor = 115 * time.Millisecond
+	if writing {
+		return .28
+	}
+	if p.fadeAt.IsZero() || motionOff || !g.Now.Before(p.fadeAt.Add(fadeFor)) {
+		return 1
+	}
+	g.Execute(op.InvalidateCmd{})
+	return .28 + .72*float32(ease(float64(g.Now.Sub(p.fadeAt))/float64(fadeFor)))
 }

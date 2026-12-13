@@ -5,6 +5,7 @@ package ui
 import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"image"
 	"time"
 )
 
@@ -12,11 +13,14 @@ import (
 // The phone APK has its own UI package and doesn't import this one.
 type penDockState struct{}
 
-func (*App) penDockKey(key.Event) bool { return false }
-func (*App) showPenDockGuide(C)        {}
-func (*App) penDockSettingsClicks(C)   {}
-func (*App) penDockControls(C) D       { return D{} }
-func (*App) penDockView(C)             {}
+func (*App) penDockTyping(C) bool { return false }
+
+func (*App) penDockKey(key.Event) bool        { return false }
+func (*App) showPenDockGuide(C)               {}
+func (*App) penDockSettingsClicks(C)          {}
+func (*App) penDockControls(C) D              { return D{} }
+func (*App) penDockView(C)                    {}
+func (*App) penDockRailRect() image.Rectangle { return image.Rectangle{} }
 
 func (*App) penDockWorkspace(C) bool                         { return false }
 func (*App) penDockMiniBar(C) D                              { return D{} }
@@ -36,3 +40,5 @@ func (a *App) noteSplitPointer(_ pointer.Event, right bool) { a.paneActive = rig
 func (*App) settleSplitPenDock(C, *App)                     {}
 
 func (a *App) selectSplitDockTab(right bool) bool { a.paneActive = right; return true }
+
+func (*App) syncPenDockWritingTray() {}

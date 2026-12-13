@@ -237,9 +237,9 @@ func Event(kind string, since time.Time, failed bool) {
 		"pdf.open.encryption", "pdf.open.format", "pdf.open.read", "pdf.open.other":
 	case "pendock.module.nib", "pendock.module.width", "pendock.module.color", "pendock.module.presets":
 	case "pendock.select.nib", "pendock.select.width", "pendock.select.color", "pendock.pin.color", "pendock.select.preset", "pendock.save.preset":
-	case "pendock.move.left", "pendock.move.right", "pendock.follow.left", "pendock.follow.right", "pendock.wheel.open", "pendock.wheel.close":
-	case "pendock.circlet.launch", "pendock.sticky.add", "pendock.on", "pendock.off", "pendock.guide", "pendock.pen", "pendock.highlight", "pendock.erase", "pendock.undo", "pendock.redo", "pendock.collapse", "pendock.expand":
-	case "pdf.open", "pdf.sizes", "pdf.render", "pdf.preview", "pdf.preview.visible", "home.save", "app.launch", "app.first-frame", "open", "save", "picker", "import", "export", "error", "mark":
+	case "pendock.move.left", "pendock.move.right", "pendock.move.top", "pendock.follow.left", "pendock.follow.right", "pendock.wheel.open", "pendock.wheel.close":
+	case "pendock.sticky.add", "pendock.on", "pendock.off", "pendock.guide", "pendock.pen", "pendock.highlight", "pendock.erase", "pendock.undo", "pendock.redo", "pendock.collapse", "pendock.expand":
+	case "pdf.open", "pdf.intent.begin", "pdf.intent.copy", "pdf.sizes", "pdf.render", "pdf.preview", "pdf.preview.visible", "home.save", "app.launch", "app.first-frame", "open", "save", "picker", "import", "export", "error", "mark":
 	default:
 		return
 	}

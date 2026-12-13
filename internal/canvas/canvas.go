@@ -143,11 +143,12 @@ type Canvas struct {
 	HighlighterWidth float32
 	// HighlightSnap straightens highlights drawn along a line and fits
 	// them to the words under them.
-	HighlightSnap     bool
-	HighlightHoldMode int // 0 inherits SnapShapes, 1 disables hold, 2 enables hold
-	EraserRadius      float32
-	EraserMode        EraserMode
-	ShapeKind         ink.Shape
+	HighlightSnap        bool
+	HighlightHoldMode    int // 0 inherits SnapShapes, 1 disables hold, 2 enables hold
+	EraserRadius         float32
+	EraserMode           EraserMode
+	EraseActiveLayerOnly bool // tablet default: protect other visible layers
+	ShapeKind            ink.Shape
 	// LineStyle is the pen/shape pattern: "", "dash", "dot", "dashdot".
 	LineStyle string
 	// FillColor fills new shapes and is what the Fill tool pours;
@@ -225,7 +226,9 @@ type Canvas struct {
 	snapped            bool
 
 	// eraser
-	erased document.Batch
+	erased         document.Batch
+	eraseLayer     *document.Layer
+	eraseLayerOnly bool
 
 	// lasso & selection
 	lasso []f32.Point
@@ -264,7 +267,10 @@ type Canvas struct {
 	// OnOpenLink opens a web link (page links are followed here).
 	OnOpenLink func(link string)
 	// OnStylusStroke receives normalized screen endpoints only after accepted hardware ink.
-	OnStylusStroke   func(from, to float32, at time.Time)
+	OnStylusStroke func(from, to float32, at time.Time)
+	// OnStylusWriting receives the completed stroke's viewport-normalized bounds
+	// and endpoint. A nil observer costs nothing on ordinary canvases.
+	OnStylusWriting  func(bounds document.Rect, end f32.Point, at time.Time)
 	stylusStrokeReal bool
 	clipboard        []document.Item
 
@@ -277,17 +283,21 @@ type Canvas struct {
 
 	// Keep touch data local so closing a tablet canvas can free its document.
 	fingers *touchState
+	penPan  stylusPan
 
 	// Smooth zoom/scroll animations.
-	now        time.Time
-	lastFrame  time.Time
-	zoomTarget float32
-	zoomAnchor f32.Point
-	zooming    bool
-	zoomLeft   time.Duration // remaining time on a tablet toolbar zoom
-	panTarget  float32
-	scrolling  bool
-	flickLeft  time.Duration // remaining time on a decelerating tablet flick
+	now          time.Time
+	lastFrame    time.Time
+	zoomTarget   float32
+	zoomAnchor   f32.Point
+	zooming      bool
+	zoomLeft     time.Duration // remaining time on a tablet toolbar zoom
+	panTarget    float32
+	pageTurn     pdfPageTurn
+	scrolling    bool
+	flickLeft    time.Duration // remaining time on a decelerating tablet flick
+	flickXTarget float32
+	flickXLeft   time.Duration // remaining time on a horizontal PDF fling
 
 	// PDF render generations already applied to this canvas's pages.
 	pdfSeen map[pdfKey]int
@@ -301,6 +311,14 @@ type Canvas struct {
 // or redraw. Window chrome can wait for ink, erase or pinch to finish.
 func (c *Canvas) InputActive() bool {
 	return c.gesture != gNone || c.fingers != nil && (c.fingers.penDown || len(c.fingers.order) != 0)
+}
+
+// WritingActive distinguishes a continuing written line from navigation.
+func (c *Canvas) WritingActive() bool { return c.gesture == gInk }
+
+// StylusWritingActive excludes finger writing and pen navigation.
+func (c *Canvas) StylusWritingActive() bool {
+	return c.gesture == gInk && c.fingers != nil && c.fingers.penDown
 }
 
 type laserStroke struct {
@@ -364,9 +382,12 @@ func (c *Canvas) SetDocument(d *document.Document) {
 		c.DropCaches()
 	}
 	c.Doc = d
+	c.pageTurn = pdfPageTurn{}
 	c.initPDFReader()
 	c.live, c.erased, c.gesture, c.sel, c.editing, c.crop = nil, nil, gNone, nil, nil, nil
 	c.pan = f32.Point{}
+	c.penPan = stylusPan{}
+	c.flickXLeft = 0
 	if touchUI {
 		c.zooming, c.scrolling = false, false
 	}
@@ -403,6 +424,11 @@ func (c *Canvas) clampPanY(y, margin, vh float32) float32 {
 		lo = min(lo, 2*margin-c.reader.top) // leave room for stacked tablet controls
 	}
 	return max(lo, min(max(0, c.contentH*c.scale+2*margin-vh*0.5), y))
+}
+
+func (c *Canvas) clampPanX(x, margin, vw float32) float32 {
+	slack := max(0, (c.contentW*c.scale-vw)/2+margin)
+	return max(-slack, min(slack, x))
 }
 
 // ScrollToPage glides to page i. The target is clamped to where the view
@@ -442,7 +468,8 @@ func (c *Canvas) animateZoom(z float32, at f32.Point) {
 	c.zoomTarget, c.zoomAnchor, c.zooming = max(c.minimumZoom(), min(maxZoom, z)), at, true
 	if tabletScroll {
 		// Don't let a fling pull the document out from under the zoom anchor.
-		c.scrolling, c.flickLeft = false, 0
+		c.scrolling, c.flickLeft, c.flickXLeft = false, 0, 0
+		c.pageTurn = pdfPageTurn{}
 		c.zoomLeft, c.zooming = tabletZoomTime, c.Zoom != c.zoomTarget
 	}
 }
@@ -460,8 +487,9 @@ func (c *Canvas) fitZoom() float32 {
 func (c *Canvas) FitWidth() { c.animateZoom(c.fitZoom(), c.center()) }
 
 func (c *Canvas) scrollTo(y float32) {
+	c.pageTurn = pdfPageTurn{}
 	// A page jump or text search supersedes any active finger fling.
-	c.panTarget, c.scrolling, c.flickLeft = y, true, 0
+	c.panTarget, c.scrolling, c.flickLeft, c.flickXLeft = y, true, 0, 0
 }
 
 const scrollDecay = 0.07 // seconds for ordinary smooth scroll and zoom
@@ -469,7 +497,8 @@ const scrollDecay = 0.07 // seconds for ordinary smooth scroll and zoom
 // animate advances zoom/scroll animations with frame-rate independent
 // easing, so they feel the same at 60 or 120 Hz.
 func (c *Canvas) animate(gtx layout.Context) {
-	dt := c.now.Sub(c.lastFrame)
+	elapsed := c.now.Sub(c.lastFrame)
+	dt := elapsed
 	c.lastFrame = c.now
 	if dt <= 0 || dt > 100*time.Millisecond {
 		dt = 16 * time.Millisecond
@@ -492,7 +521,13 @@ func (c *Canvas) animate(gtx layout.Context) {
 		}
 		c.zoomAt(c.zoomAnchor, z/c.Zoom)
 	}
-	if c.scrolling {
+	if c.scrolling && tabletScroll && c.flickXLeft > 0 {
+		c.flickXTarget = c.clampPanX(c.flickXTarget, marginDp*gtx.Metric.PxPerDp, float32(c.view.X))
+		left := c.flickXLeft - min(c.flickXLeft, max(0, elapsed))
+		r := float32(left) / float32(c.flickXLeft)
+		c.pan.X = c.flickXTarget + (c.pan.X-c.flickXTarget)*r*r
+		c.flickXLeft, c.scrolling = left, left > 0
+	} else if c.scrolling && (c.pageTurn.start.IsZero() || !c.advancePDFPageTurn(gtx)) {
 		if touchUI {
 			// A flick can overshoot, or the viewport can resize mid-glide.
 			// Clamping only the position leaves the target unreachable.
@@ -501,7 +536,10 @@ func (c *Canvas) animate(gtx layout.Context) {
 		if tabletScroll && c.flickLeft > 0 {
 			// With constant deceleration the remaining distance scales
 			// with the square of the remaining time. No per-frame friction.
-			left := max(0, c.flickLeft-dt)
+			// The animation already started at lastFrame. If a PDF
+			// render or upload delays the next frame, use the real
+			// elapsed time rather than pretending only 16ms passed.
+			left := c.flickLeft - min(c.flickLeft, max(0, elapsed))
 			r := float32(left) / float32(c.flickLeft)
 			k, c.flickLeft = 1-r*r, left
 		}
@@ -686,11 +724,7 @@ func (c *Canvas) updateTransform(gtx layout.Context) {
 	margin := marginDp * gtx.Metric.PxPerDp
 	vw, vh := float32(c.view.X), float32(c.view.Y)
 	cw := c.contentW * c.scale
-	if slack := (cw-vw)/2 + margin; slack > 0 {
-		c.pan.X = max(-slack, min(slack, c.pan.X))
-	} else {
-		c.pan.X = 0
-	}
+	c.pan.X = c.clampPanX(c.pan.X, margin, vw)
 	c.pan.Y = c.clampPanY(c.pan.Y, margin, vh)
 	c.off = f32.Pt((vw-cw)/2-c.pan.X, margin*2-c.pan.Y)
 }
@@ -871,6 +905,9 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 		c.drawOverlay(gtx, p)
 		cl.Pop()
 		t.Pop()
+		if !c.pageTurn.start.IsZero() {
+			c.drawPDFPageTurnEdge(gtx, i, x0, y0, x1, y1)
+		}
 	}
 	c.drawAddPage(gtx)
 	c.drawSelectionChrome(gtx)
@@ -1160,6 +1197,9 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			continue
 		}
 		c.pointer = e.Position
+		if !c.pageTurn.start.IsZero() && (e.Kind == pointer.Press || e.Kind == pointer.Scroll) {
+			c.pageTurn, c.scrolling = pdfPageTurn{}, false
+		}
 		if touchUI && c.touch(gtx, e) {
 			continue
 		}
@@ -1186,6 +1226,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			}
 			c.updateTransform(gtx)
 		case pointer.Press:
+			c.penPan = stylusPan{}
 			if c.editing != nil {
 				c.commitText()
 			}
@@ -1208,12 +1249,18 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			}
 			if e.Source == pointer.Touch && !c.fingerWrites() || c.SpacePan || c.Tool == Hand ||
 				e.Buttons.Contain(pointer.ButtonSecondary) || e.Buttons.Contain(pointer.ButtonTertiary) {
-				c.gesture, c.panLast = gPan, e.Position
+				c.beginPan(e)
 				continue
 			}
 			c.press(gtx, e)
 		case pointer.Drag:
 			if c.gesture == gPan {
+				if c.penPan.active {
+					if !c.penPan.owns(e) {
+						continue
+					}
+					c.penPan.sample(e)
+				}
 				d := e.Position.Sub(c.panLast)
 				c.pan = c.pan.Sub(d)
 				c.checkOverscroll(gtx, -d.Y)
@@ -1224,6 +1271,13 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			c.drag(gtx, e)
 		case pointer.Release:
 			if c.gesture == gPan {
+				if c.penPan.active {
+					if !c.penPan.owns(e) {
+						continue
+					}
+					c.startPanFlick(gtx, c.penPan.panVelocity, e.Time)
+					c.penPan = stylusPan{}
+				}
 				c.gesture = gNone
 				continue
 			}
@@ -1235,6 +1289,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			c.release(gtx, e)
 			c.zoomRelease(wrote)
 		case pointer.Cancel:
+			c.penPan = stylusPan{}
 			if c.gesture != gPan {
 				c.release(gtx, e)
 			}

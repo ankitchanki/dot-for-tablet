@@ -90,7 +90,7 @@ func TestTabletSettingsViewport(t *testing.T) {
 	}
 }
 
-// Culling is by section: as soon as the top of About appears, the group
+// Culling is by section: as soon as the top of App & help appears, the group
 // must participate in layout, even if its last row is still offscreen.
 func TestTabletSettingsPartiallyVisibleGroup(t *testing.T) {
 	a, _, frame := tabletSettingsFrame(t, image.Pt(2400, 2750), true)
@@ -101,7 +101,7 @@ func TestTabletSettingsPartiallyVisibleGroup(t *testing.T) {
 	s.find, s.findY = "Reset settings", -1
 	frame()
 	if s.findY <= 0 {
-		t.Fatalf("partially visible About group missing or unexpected fixture geometry: Reset at %d", s.findY)
+		t.Fatalf("partially visible App & help group missing or unexpected fixture geometry: Reset at %d", s.findY)
 	}
 	for _, item := range a.paletteAll() {
 		if item.kind == palSetting && tabletSkips[item.label] {
@@ -125,6 +125,10 @@ func TestTabletSettingsLandscapeCategoryTap(t *testing.T) {
 	if !s.split || s.measure.groups["Writing"].Y == 0 || s.measure.groups["About"].Y != 0 {
 		t.Fatal("landscape laid out more than the selected category")
 	}
+	if s.measure.rows[settingsRowID{"S Pen & stylus", "Pressure sensitivity"}] <= 0 ||
+		s.measure.rows[settingsRowID{"Writing", "Pressure sensitivity"}] != 0 {
+		t.Fatal("stylus pressure isn't in the dedicated group")
+	}
 	b := settingsSemanticBounds(r, "About")
 	if b.Empty() {
 		t.Fatal("About category missing from rail")
@@ -136,5 +140,13 @@ func TestTabletSettingsLandscapeCategoryTap(t *testing.T) {
 	}
 	if s.measure.groups["About"].Y == 0 || s.measure.groups["Writing"].Y != 0 {
 		t.Fatal("About did not replace the Writing layout")
+	}
+	if s.measure.groups["Diagnostics"].Y != 0 || s.measure.groups["App & help"].Y != 0 {
+		t.Fatal("About incorrectly contains tools or diagnostics")
+	}
+	for id := range s.measure.rows {
+		if id.group == "About" && id.name != "dot for tablet" && id.name != "dot! on GitHub" {
+			t.Errorf("non-information row under About: %q", id.name)
+		}
 	}
 }

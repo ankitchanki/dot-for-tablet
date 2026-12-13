@@ -12,6 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
+
+	"dot/internal/diagnostics"
 
 	"gioui.org/app"
 )
@@ -62,6 +65,7 @@ func (q *documentQueue) poll(a *App) {
 	}
 	dir, format := a.cfg.Dir(), a.newExt()
 	a.loading = "shared document"
+	a.redraw() // the import starts after the frame has been submitted
 	a.async(func() func() {
 		defer d.stream.Close()
 		done := a.openShared(d, dir, format)
@@ -83,10 +87,14 @@ func sharedName(name, mime string) (string, error) {
 		suffix = ".md"
 	case "text/plain":
 		suffix = ".txt"
+	case "application/epub+zip":
+		suffix = ".epub"
+	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+		suffix = ".docx"
 	case "application/pdf":
 		suffix = ".pdf"
 	default:
-		return "", errors.New("choose HTML, Markdown, TXT or PDF")
+		return "", errors.New("choose HTML, Markdown, TXT, PDF, EPUB or DOCX")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -150,7 +158,15 @@ func (a *App) openShared(d sharedDocument, dir, format string) func() {
 		return fail("unsupported note format")
 	}
 
+	started := time.Time{}
+	if diagnostics.Active() {
+		started = time.Now()
+		diagnostics.Event("pdf.intent.begin", time.Time{}, false)
+	}
 	path, err := streamSharedPDF(d.stream, filepath.Join(dir, ".pdfs"), name, sharedPDFLimit)
+	if !started.IsZero() {
+		diagnostics.Event("pdf.intent.copy", started, err != nil)
+	}
 	if err != nil {
 		return fail(err.Error())
 	}

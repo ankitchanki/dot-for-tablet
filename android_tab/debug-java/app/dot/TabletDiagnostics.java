@@ -1,5 +1,7 @@
 package app.dot;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -26,6 +28,32 @@ public final class TabletDiagnostics {
         }
         float refreshHz = display == null ? 0 : display.getRefreshRate();
         return String.valueOf(Build.MODEL) + "\t" + Build.VERSION.SDK_INT + "\t" + refreshHz;
+    }
+
+    // On demand only (Export); never reads a crash trace, description or PID.
+    public static String previousExit(Context context) {
+        if (Build.VERSION.SDK_INT < 30) return "";
+        try {
+            ActivityManager manager = context.getSystemService(ActivityManager.class);
+            if (manager == null) return "";
+            for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(context.getPackageName(), 0, 4)) {
+                if (!context.getPackageName().equals(info.getProcessName())) continue;
+                long age = System.currentTimeMillis() - info.getTimestamp();
+                if (age < 0 || age > 30 * 60 * 1000) return "";
+                switch (info.getReason()) {
+                    case ApplicationExitInfo.REASON_ANR: return "not_responding";
+                    case ApplicationExitInfo.REASON_CRASH: return "java_crash";
+                    case ApplicationExitInfo.REASON_CRASH_NATIVE: return "native_crash";
+                    case ApplicationExitInfo.REASON_LOW_MEMORY: return "low_memory";
+                    case ApplicationExitInfo.REASON_USER_REQUESTED: return "user_requested";
+                    case ApplicationExitInfo.REASON_SIGNALED: return "signal";
+                    default: return "other";
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            // The OS may keep no history, particularly on managed devices.
+        }
+        return "";
     }
 
     private static boolean visible;

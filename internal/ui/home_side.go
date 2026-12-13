@@ -260,7 +260,10 @@ func (a *App) sideBottom(rail bool) []sidePart {
 			return a.sideRow(gtx, &h.updateBtn, updateGlyph(rel), updateLabel(rel, "Update to "+rel.Version+updateSize(rel)), rail, look)
 		}})
 	}
-	parts = append(parts, sidePart{w: a.sideLine}, sidePart{w: func(gtx C) D { return a.sidePerson(gtx, rail) }})
+	parts = append(parts, sidePart{w: a.sideLine})
+	if !tabletHomePenPreview {
+		parts = append(parts, sidePart{w: func(gtx C) D { return a.sidePerson(gtx, rail) }})
+	}
 	if rail {
 		var rows []sidePart
 		for _, it := range items {

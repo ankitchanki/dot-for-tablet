@@ -39,6 +39,7 @@ var (
 )
 
 func (a *App) homeView(gtx C) D {
+	a.homePenPreviewStart(gtx)
 	h := &a.homeUI
 	h.list.Axis = layout.Vertical
 	h.search.SingleLine = true
@@ -64,17 +65,46 @@ func (a *App) homeView(gtx C) D {
 	}
 	h.geo = map[string]image.Rectangle{}
 	size := gtx.Constraints.Max
-	mg := gtx
-	mg.Constraints = layout.Exact(image.Pt(max(0, size.X-side), size.Y))
-	t := offset(gtx, side, 0)
-	a.homeShow(mg, shown, query, rail)
-	t.Pop()
-	for k, r := range h.geo { // drawn beside the sidebar
-		h.geo[k] = r.Add(image.Pt(side, 0))
+	wide := libraryReferenceLayout(gtx) && !a.settingsUI.on
+	if h.reference.active != wide {
+		h.list.Position = layout.Position{}
+		h.reference.addTag = false
 	}
-	sg := gtx
-	sg.Constraints = layout.Exact(image.Pt(side, size.Y))
-	a.homeSidebar(sg, rail)
+	h.reference.active = wide
+	if wide {
+		a.tabletLibraryReferenceView(gtx, shown, query)
+	} else if tabletHomePenPreview {
+		// Record the nav so it stays above the notebook grid (including
+		// its input handlers) while giving the grid the full width.
+		nav := recordWidget(gtx, a.tabletHomeNav)
+		navGeo := h.geo
+		h.geo = map[string]image.Rectangle{}
+		shift := image.Pt(0, nav.dims.Size.Y)
+		mg := gtx
+		mg.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-shift.Y)))
+		t := offset(gtx, 0, shift.Y)
+		a.homeShow(mg, shown, query, true)
+		t.Pop()
+		for k, r := range h.geo {
+			h.geo[k] = r.Add(shift)
+		}
+		for k, r := range navGeo {
+			h.geo[k] = r
+		}
+		nav.call.Add(gtx.Ops)
+	} else {
+		mg := gtx
+		mg.Constraints = layout.Exact(image.Pt(max(0, size.X-side), size.Y))
+		t := offset(gtx, side, 0)
+		a.homeShow(mg, shown, query, rail)
+		t.Pop()
+		for k, r := range h.geo { // drawn beside the sidebar
+			h.geo[k] = r.Add(image.Pt(side, 0))
+		}
+		sg := gtx
+		sg.Constraints = layout.Exact(image.Pt(side, size.Y))
+		a.homeSidebar(sg, rail)
+	}
 	if h.confirmDelete != nil {
 		a.deleteDialog(gtx)
 	} else if h.tagEdit.path != "" {
@@ -88,11 +118,19 @@ func (a *App) homeView(gtx C) D {
 	event.Op(gtx.Ops, &h.pressAt)
 	area.Pop()
 	pass.Pop()
+	a.tabletHomeActionMenu(gtx)
+	a.libraryFolderDialog(gtx)
+	a.libraryContentSearchDialog(gtx)
+	a.referenceTagPicker(gtx)
+	overlay := a.homeLibraryPanelOpen() || h.reference.addTag
 	if a.homePage() == "notebooks" && a.showSearchIntro() {
 		a.searchIntro(gtx)
+		overlay = true
 	} else if a.homePage() == "notebooks" && a.showWhatsNew() {
 		a.whatsNewCard(gtx)
+		overlay = true
 	}
+	a.homePenPreviewEnd(gtx, overlay)
 	return D{Size: size}
 }
 
@@ -313,6 +351,13 @@ func (a *App) homeEmpty(gtx C, query string) D {
 	if query != "" {
 		msg, sub = "Nothing matches “"+query+"”", "Try a different name or #tag."
 	}
+	if tabletHomePenPreview && a.homeUI.fileKinds.filter != libraryKindUnknown {
+		msg, sub = "No files match these filters", "Try another type, date or tag."
+		if a.homeUI.fileKinds.busy {
+			msg, sub = "Checking saved files", "The Library stays available while this checks file types."
+		}
+	}
+
 	return layout.Inset{Top: 20}.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
@@ -405,9 +450,25 @@ func (a *App) flatButton(gtx C, c *widget.Clickable, g glyph, label string, prim
 // filledButton is flatButton in a solid colour (white icon and label), or the
 // quiet outlined look when fill is transparent.
 func (a *App) filledButton(gtx C, c *widget.Clickable, g glyph, label string, fill color.NRGBA) D {
+	return a.labelButton(gtx, c, g, label, fill, false)
+}
+
+func (a *App) readerTileLabel(gtx C, c *widget.Clickable, g glyph, label string, selected bool) D {
+	var fill color.NRGBA
+	if selected {
+		fill = cAccent
+	}
+	return a.labelButton(gtx, c, g, label, fill, true)
+}
+
+func (a *App) labelButton(gtx C, c *widget.Clickable, g glyph, label string, fill color.NRGBA, tile bool) D {
 	primary := fill.A > 0
 	return c.Layout(gtx, func(gtx C) D {
 		semantic.DescriptionOp(label).Add(gtx.Ops)
+		if tile {
+			semantic.Button.Add(gtx.Ops)
+			semantic.SelectedOp(primary).Add(gtx.Ops)
+		}
 		m := op.Record(gtx.Ops)
 		dims := layout.Inset{Top: 8, Bottom: 8, Left: 12, Right: 14}.Layout(gtx, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -436,6 +497,10 @@ func (a *App) filledButton(gtx C, c *widget.Clickable, g glyph, label string, fi
 		defer pressed(gtx, dims.Size, press).Pop()
 		if primary {
 			paint.FillShape(gtx.Ops, blend(fill, lighten(fill), hover), clip.UniformRRect(r, rad).Op(gtx.Ops))
+		} else if tile {
+			if hover > 0 {
+				paint.FillShape(gtx.Ops, faded(cSurface2, hover), clip.UniformRRect(r, rad).Op(gtx.Ops))
+			}
 		} else {
 			paint.FillShape(gtx.Ops, blend(buttonBG, cardHover, hover), clip.UniformRRect(r, rad).Op(gtx.Ops))
 			paint.FillShape(gtx.Ops, blend(buttonLine, cardLineHi, hover), clip.Stroke{Path: clip.UniformRRect(r, rad).Path(gtx.Ops), Width: 1}.Op())
@@ -506,7 +571,23 @@ func (a *App) noteCard(gtx C, n *noteInfo, w int) D {
 			line, lw = cAccent, float32(gtx.Dp(2))
 		}
 		paint.FillShape(gtx.Ops, line, clip.Stroke{Path: clip.UniformRRect(pic, rad).Path(gtx.Ops), Width: lw}.Op())
-		if kind := noteKind(n); kind != "" && !a.cfg.NoFileLabels { // a small tag: what isn't dot!'s own
+		if a.homeUI.reference.active && !a.cfg.NoFileLabels {
+			kind := noteKind(n)
+			if source := mark.SourceKind; source != "" {
+				kind = source
+			}
+			if strings.HasPrefix(kind, "PDF") {
+				kind = "PDF"
+			}
+			if kind != "" {
+				fill, label := refLight(0xd6e7eb, cSurface2), refLight(0x214c59, cText)
+				if kind == "PDF" {
+					fill, label = refLight(0xf4d7c8, cSurface2), refLight(0x783c27, cText)
+				}
+				bw, bh, pad := gtx.Dp(43), gtx.Dp(21), gtx.Dp(8)
+				a.referencePill(gtx, pad, pad, bw, bh, kind, fill, label)
+			}
+		} else if kind := noteKind(n); kind != "" && !a.cfg.NoFileLabels { // a small tag: what isn't dot!'s own
 			lg := gtx
 			lg.Constraints = layout.Constraints{Max: image.Pt(w, th)}
 			m := recordWidget(lg, func(gtx C) D {
@@ -531,12 +612,19 @@ func (a *App) noteCard(gtx C, n *noteInfo, w int) D {
 			layout.Rigid(func(gtx C) D {
 				l := material.Body2(a.th, n.name)
 				l.Font.Weight, l.Color, l.MaxLines, l.TextSize = font.Medium, cText, 1, unit.Sp(13.5)
+				if h.reference.active {
+					l.Font.Typeface = "Go"
+					l.TextSize = unit.Sp(14)
+				}
 				return l.Layout(gtx)
 			}),
 			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Top: 1}.Layout(gtx, func(gtx C) D {
 					l := material.Body2(a.th, noteMeta(n))
 					l.Color, l.TextSize, l.MaxLines = cMuted, unit.Sp(12), 1
+					if h.reference.active {
+						l.Font.Typeface = "Go"
+					}
 					return l.Layout(gtx)
 				})
 			}),
@@ -560,7 +648,9 @@ func (a *App) noteCard(gtx C, n *noteInfo, w int) D {
 	if h.sel.keys && h.sel.path == n.path {
 		selRing(gtx, w, th)
 	}
-	if mark.Pinned && !hover {
+	if tabletHomePenPreview && !renaming {
+		a.tabletLibraryPinRibbon(gtx, n, w, mark.Pinned)
+	} else if mark.Pinned && !hover {
 		pinBadge(gtx)
 	}
 	// Pin, tags, rename and delete appear on hover, laid out as siblings above the card
@@ -576,14 +666,20 @@ func (a *App) noteCard(gtx C, n *noteInfo, w int) D {
 			tip string
 		}{{&n.pinBtn, gPin, tip(pin, actNotePin)}, {&n.tagBtn, gTag, tip("Tags", actNoteTags)}, {&n.renameBtn, gRename, tip("Rename", actNoteRename)}, {&n.deleteBtn, gDelete, tip("Move to Trash", actNoteTrash)}}
 		sz, edge := gtx.Dp(30), gtx.Dp(6)
+		y := edge
+		if tabletHomePenPreview {
+			acts = acts[1:]
+			y = gtx.Dp(44)
+		}
 		gap := max(0, min(gtx.Dp(6), (w-2*edge-len(acts)*sz)/(len(acts)-1)))
 		x := w - edge - len(acts)*sz - (len(acts)-1)*gap
 		for i, act := range acts {
-			t := offset(gtx, x+i*(sz+gap), edge)
+			t := offset(gtx, x+i*(sz+gap), y)
 			a.cardAction(gtx, act.c, act.g, act.tip, act.c == &n.deleteBtn)
 			t.Pop()
 		}
 	}
+	a.homePenPreviewCard(gtx, n, image.Pt(w, total))
 	return dims
 }
 
@@ -604,7 +700,9 @@ func noteKind(n *noteInfo) string {
 
 func noteMeta(n *noteInfo) string {
 	meta := ago(n.mod)
-	if n.pages > 1 {
+	if n.pages == 1 {
+		meta += " · 1 page"
+	} else if n.pages > 1 {
 		meta += fmt.Sprintf(" · %d pages", n.pages)
 	}
 	return meta

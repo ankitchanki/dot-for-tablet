@@ -44,6 +44,9 @@ type keysState struct {
 type keyRow struct{ edit, reset widget.Clickable }
 
 func (a *App) openShortcuts() {
+	if !hardwareShortcutUI() {
+		return
+	}
 	if !a.showHelp { // a fresh sheet: empty search, ready to type in
 		s := &a.keysUI
 		s.search.SingleLine = true
@@ -336,6 +339,10 @@ func (a *App) keyCap(gtx C, text string, active, dim bool) D {
 // shortcutsSheet draws the sheet when it is open (and tidies up after it
 // closes).
 func (a *App) shortcutsSheet(gtx C) {
+	if !hardwareShortcutUI() && a.showHelp {
+		a.closeShortcuts()
+		gtx.Execute(key.FocusCmd{})
+	}
 	s := &a.keysUI
 	a.shortcutClicks(gtx)
 	if !a.showHelp {

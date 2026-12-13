@@ -124,9 +124,8 @@ func TestPenDockTouch(t *testing.T) {
 		t.Fatal("three dots did not restore dock")
 	}
 	hit(dockPen)
-	hit(dockPen)
 	if a.showStyle || !a.penDock.wheel.open {
-		t.Fatal("second pen tap should open the native crescent, not the style panel")
+		t.Fatal("pen tap should open the native crescent, not the style panel")
 	}
 	a.penDock.wheel.open = false
 	frame()

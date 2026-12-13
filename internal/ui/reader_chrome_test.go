@@ -31,11 +31,13 @@ func TestTabletReaderHeaderRetainsPageAndToolAccess(t *testing.T) {
 		t.Fatalf("header did not fit viewport: %v", header)
 	}
 	mid := header.Min.Y + header.Dy()/2
-	tap(header.Max.X-65, mid)
+	pageButton := a.readerChrome.pages.Add(header.Min)
+	pagePos := pageButton.Min.Add(pageButton.Size().Div(2))
+	tap(pagePos.X, pagePos.Y)
 	if !a.showPages {
 		t.Fatal("Pages was not reachable from compact reader")
 	}
-	tap(header.Max.X-65, mid)
+	tap(pagePos.X, pagePos.Y)
 	tap(header.Max.X-23, mid)
 	if !a.showMenu {
 		t.Fatal("menu was not reachable from compact reader")

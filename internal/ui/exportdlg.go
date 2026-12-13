@@ -44,6 +44,9 @@ type exportState struct {
 	numbers, date widget.Bool    // a small page number; today's date
 	header        widget.Editor  // text along the top of each page
 	cancel, save  widget.Clickable
+	shareButton   widget.Clickable
+	shareMode     bool
+	sharePopover  readerSharePopoverState
 
 	key          exportKey
 	generation   uint64
@@ -65,6 +68,7 @@ type exportRequest struct {
 	key   exportKey
 	name  string
 	count int
+	share bool
 }
 
 const (
@@ -73,7 +77,9 @@ const (
 	exportRange
 )
 
-func (a *App) exportPDF() {
+func (a *App) exportPDF() { a.openPDFOutput(false) }
+
+func (a *App) openPDFOutput(share bool) {
 	s := &a.exportUI
 	if s.on || s.picking {
 		return
@@ -81,7 +87,14 @@ func (a *App) exportPDF() {
 	a.cv.FinishText()
 	a.finishPDFSticky(false)
 	n := len(a.doc.Pages)
+	s.shareMode = share
+	// Keep this frame's header anchor; clear previous open-panel UI.
+	anchor := s.sharePopover.anchor
+	s.sharePopover = readerSharePopoverState{anchor: anchor}
 	s.mode = exportAll
+	if share {
+		s.mode = exportCurrent // explicit All tap includes the rest of the notebook
+	}
 	for _, e := range []*widget.Editor{&s.from, &s.to} {
 		e.SingleLine, e.Submit, e.Filter = true, true, "0123456789"
 	}
@@ -276,6 +289,7 @@ func (a *App) resetExport() {
 		s.pickerCancel = nil
 	}
 	s.on, s.key, s.data, s.err, s.pending = false, exportKey{}, nil, nil, nil
+	s.sharePopover.panel = image.Rectangle{}
 	// Do not clear busy: a canceled build still owns the one worker slot
 	// until it returns. The next open will render fresh on a later frame.
 }
@@ -300,7 +314,7 @@ func (a *App) saveExport() {
 		}
 	}
 	k := a.exportKey(pages)
-	s.pending = &exportRequest{key: k, name: name, count: len(pages)}
+	s.pending = &exportRequest{key: k, name: name, count: len(pages), share: s.shareMode}
 	if s.key == k && s.err == nil && s.data != nil {
 		a.deliverPDFExport()
 		return
@@ -315,6 +329,10 @@ func (a *App) deliverPDFExport() {
 	s := &a.exportUI
 	request, data, generation := s.pending, s.data, s.generation
 	s.pending, s.picking = nil, true
+	if request.share {
+		a.shareRenderedPDF(request, data, generation)
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.pickerCancel = cancel
 	a.async(func() func() {
@@ -387,11 +405,18 @@ func (a *App) exportClicks(gtx C) {
 				break
 			}
 			if _, ok := ev.(widget.SubmitEvent); ok {
-				a.saveExport() // Return in a page field exports
+				if !s.shareMode {
+					a.saveExport() // Return in a page field exports
+				} else {
+					gtx.Execute(key.FocusCmd{}) // Share still requires the explicit button.
+				}
 			}
 		}
 	}
 	if s.cancel.Clicked(gtx) {
+		if s.shareMode && !s.picking {
+			gtx.Execute(key.FocusCmd{})
+		}
 		a.cancelExport()
 	}
 	if s.save.Clicked(gtx) {
@@ -408,6 +433,10 @@ func (a *App) exportDialog(gtx C) {
 	n := len(a.doc.Pages)
 	pages, problem := a.exportPages()
 	a.updateExport(pages)
+	if s.shareMode {
+		a.readerSharePopover(gtx, pages, problem)
+		return
+	}
 
 	paint.FillShape(gtx.Ops, color.NRGBA{0, 0, 0, 0x70}, clip.Rect{Max: gtx.Constraints.Max}.Op())
 	block(gtx, image.Rectangle{Max: gtx.Constraints.Max}, 0)

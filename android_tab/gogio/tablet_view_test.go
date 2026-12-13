@@ -49,3 +49,24 @@ func TestTabletGioViewRefusesUnknownLayout(t *testing.T) {
 		t.Fatal("packaged an unknown toolkit layout")
 	}
 }
+
+func TestTabletGioViewObservesRealStylusRouting(t *testing.T) {
+	src := filepath.Join("..", "..", "third_party", "gioui.org", "app", "GioView.java")
+	files := []string{src}
+	if err := tabletGioView(t.TempDir(), files); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"protected boolean dispatchHoverEvent(MotionEvent event) {\n\t\tif (!accessManager.isTouchExplorationEnabled()) tabletBarrelButtons.generic(event);",
+		"public boolean onGenericMotionEvent(MotionEvent event) {\n\t\ttabletBarrelButtons.generic(event);",
+		"public boolean onTouchEvent(MotionEvent event) {\n\t\ttabletBarrelButtons.contact(event);",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("missing observer on real Android route: %q", want)
+		}
+	}
+}

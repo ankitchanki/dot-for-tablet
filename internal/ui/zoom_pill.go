@@ -21,7 +21,7 @@ const (
 // Fixed matching outer dimensions are only used for the two visible
 // bottom corner pills on a wide reader. Compact panes keep natural sizing.
 func (a *App) pairedTabletBottomPills(gtx C) bool {
-	return a.tabletReaderCompact(gtx) && a.cfg.KeepButtons && a.pageNotesParent == nil && gtx.Constraints.Max.X >= gtx.Dp(560)
+	return a.tabletReaderCompact(gtx) && a.cfg.KeepButtons && a.studyReaderRoot() == nil && gtx.Constraints.Max.X >= gtx.Dp(560)
 }
 
 func matchedTabletBottomPill(gtx C, content op.CallOp, measured D) D {
@@ -78,7 +78,7 @@ func (a *App) tabletZoomPill(gtx C) D {
 func (a *App) tabletPressureBadge(gtx C, narrow bool) D {
 	col, label := cMuted, "Simulated"
 	if a.in.PressureSeen {
-		col, label = cAccent, "Stylus"
+		col, label = cAccent, ""
 	}
 	return layout.Inset{Left: 7, Right: 3}.Layout(gtx, func(g C) D {
 		rec := op.Record(g.Ops)
@@ -89,7 +89,7 @@ func (a *App) tabletPressureBadge(gtx C, narrow bool) D {
 				return D{Size: image.Pt(sz, sz)}
 			}),
 			layout.Rigid(func(g C) D {
-				if narrow {
+				if narrow || label == "" {
 					return D{}
 				}
 				return layout.Inset{Left: 4}.Layout(g, func(g C) D {

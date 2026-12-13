@@ -103,6 +103,12 @@ func applyTheme(light bool, th *material.Theme) {
 	p := darkPalette
 	if light {
 		p = lightPalette
+		if tabletHomePenPreview {
+			p.surface, p.surface2, p.border = rgb(0xfbf8f3), rgb(0xeee4d8), rgb(0xe1d6c7)
+			p.text, p.muted, p.accent = rgb(0x211c18), rgb(0x655a50), rgb(0x7951ad)
+			p.homeBG, p.cardBG, p.cardHover, p.cardLine, p.cardLineHi, p.well = rgb(0xfaf7f2), rgb(0xfbf8f3), rgb(0xf0e8de), rgb(0xe3d8c7), rgb(0xc8b9a7), rgb(0xf7f0e6)
+			p.button, p.buttonLine, p.track, p.mark = rgb(0xfaf6ef), rgb(0xded2c1), rgb(0xebe0d2), rgb(0xeee4d8)
+		}
 	}
 	lightTheme = light
 	for _, c := range accents {
@@ -110,13 +116,51 @@ func applyTheme(light bool, th *material.Theme) {
 			p.accent = c.c
 		}
 	}
+	if tabletHomePenPreview {
+		p = tabletAppearance(p, light, accentName)
+	}
 	cSurface, cSurface2, cBorder, cText, cMuted, cShadow = p.surface, p.surface2, p.border, p.text, p.muted, p.shadow
 	homeBG, cardBG, cardHover, cardLine, cardLineHi, previewWell = p.homeBG, p.cardBG, p.cardHover, p.cardLine, p.cardLineHi, p.well
 	cAccent, buttonBG, buttonLine, trackBG, markBG = p.accent, p.button, p.buttonLine, p.track, p.mark
 	canvas.SetLightDesk(light, p.desk)
 	if th != nil {
 		th.Palette.Fg, th.Palette.Bg = cText, cSurface
+		th.Palette.ContrastBg, th.Palette.ContrastFg = cAccent, cWhite
 	}
+}
+
+// A Library appearance preset tints app chrome, never document paper, ink,
+// PDF pixels, or tag colors. Each mode uses its own high-contrast accent.
+func tabletAppearance(p palette, light bool, name string) palette {
+	var base, rail, surface, selected, rule, accent, desk uint32
+	if light {
+		switch name {
+		case "peach":
+			base, rail, surface, selected, rule, accent, desk = 0xfcf0e8, 0xf4dbce, 0xfff9f5, 0xf4d4c2, 0xe3c1ad, 0x9e4a27, 0xe9d6cd
+		case "sage":
+			base, rail, surface, selected, rule, accent, desk = 0xeff5ed, 0xdceadc, 0xf8fcf6, 0xd4e8d1, 0xbcd2bb, 0x326744, 0xd8e3d5
+		case "lavender":
+			base, rail, surface, selected, rule, accent, desk = 0xf3eef9, 0xe8dff4, 0xfbf7ff, 0xe3d4f3, 0xcfc0e2, 0x6b459d, 0xe1d8ec
+		default:
+			return p
+		}
+	} else {
+		switch name {
+		case "peach":
+			base, rail, surface, selected, rule, accent, desk = 0x211918, 0x30211e, 0x2d2422, 0x47302a, 0x65504a, 0x9e4a27, 0x241b19
+		case "sage":
+			base, rail, surface, selected, rule, accent, desk = 0x17211b, 0x202e25, 0x222d25, 0x2f4435, 0x4e6453, 0x326744, 0x1d2620
+		case "lavender":
+			base, rail, surface, selected, rule, accent, desk = 0x1d1825, 0x2c2239, 0x2a2434, 0x443656, 0x5b4d6d, 0x7353a8, 0x231c2d
+		default:
+			return p
+		}
+	}
+	p.homeBG, p.well, p.cardBG, p.surface, p.desk = rgb(base), rgb(rail), rgb(surface), rgb(surface), rgb(desk)
+	p.accent, p.surface2, p.cardHover, p.mark = rgb(accent), rgb(selected), rgb(selected), rgb(selected)
+	p.cardLine, p.cardLineHi, p.border, p.buttonLine = rgb(rule), rgb(rule), rgb(rule), rgb(rule)
+	p.button, p.track = rgb(surface), rgb(rail)
+	return p
 }
 
 // themeName is how settings keep it.

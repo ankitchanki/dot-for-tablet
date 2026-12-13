@@ -30,11 +30,12 @@ import (
 
 var eng struct {
 	sync.Mutex
-	pool pdfium.Pool
-	inst pdfium.Pdfium
-	err  error
-	docs map[string]references.FPDF_DOCUMENT // open source PDFs by path
-	used time.Time                           // the last call into PDFium
+	pool  pdfium.Pool
+	inst  pdfium.Pdfium
+	err   error
+	docs  map[string]references.FPDF_DOCUMENT // open source PDFs by path
+	files map[string]*os.File                 // live seekable inputs owned by the engine
+	used  time.Time                           // the last call into PDFium
 }
 
 // instance starts PDFium on first use. Compiled WebAssembly is cached on
@@ -51,6 +52,7 @@ func instance() (pdfium.Pdfium, error) {
 		var inst pdfium.Pdfium
 		if pool, inst, err = startEngine(rc); err == nil {
 			eng.pool, eng.inst, eng.docs = pool, inst, map[string]references.FPDF_DOCUMENT{}
+			eng.files = make(map[string]*os.File)
 			return inst, nil
 		}
 	}
@@ -111,7 +113,10 @@ func Trim(inUse map[string]bool, idle time.Duration) bool {
 	}
 	eng.inst.Close()
 	eng.pool.Close() // frees the WebAssembly memory and compiled code
-	eng.inst, eng.pool, eng.docs = nil, nil, nil
+	for _, f := range eng.files {
+		f.Close()
+	}
+	eng.inst, eng.pool, eng.docs, eng.files = nil, nil, nil, nil
 	return true
 }
 
@@ -136,19 +141,54 @@ func open(path string) (_ pdfium.Pdfium, _ references.FPDF_DOCUMENT, err error) 
 	if d, ok := eng.docs[path]; ok {
 		return inst, d, nil
 	}
-	data, err := os.ReadFile(path) // bytes, not a path: works on any drive
+	// Keep large tablet documents on disk. Copying the whole file into Go and
+	// again into the WASM heap can exhaust memory before page one appears.
+	req, f, err := openSource(path, tabletFilePDF)
 	if err != nil {
 		return nil, "", err
 	}
-	if len(data) == 0 {
-		return nil, "", errEmptyPDF
-	}
-	res, err := inst.OpenDocument(&requests.OpenDocument{File: &data})
+	res, err := inst.OpenDocument(req)
 	if err != nil {
+		if f != nil {
+			f.Close()
+		}
 		return nil, "", fmt.Errorf("open %s: %w", filepath.Base(path), err)
+	}
+	if f != nil {
+		eng.files[path] = f
 	}
 	eng.docs[path] = res.Document
 	return inst, res.Document, nil
+}
+
+// The PDF engine owns an accepted file until it closes the corresponding
+// PDFium document. A failed open always closes the handle immediately.
+func openSource(path string, stream bool) (*requests.OpenDocument, *os.File, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		f.Close()
+		return nil, nil, errEmptyPDF
+	}
+	if stream && info.Size() >= 8<<20 {
+		return &requests.OpenDocument{FileReader: f, FileReaderSize: info.Size()}, f, nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(data) == 0 {
+		return nil, nil, errEmptyPDF
+	}
+	return &requests.OpenDocument{File: &data}, nil, nil
 }
 
 // PageSizes returns each page's size in points (as displayed, i.e. with
@@ -166,6 +206,15 @@ func PageSizes(path string) (_ [][2]float32, err error) {
 	n, err := inst.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: doc})
 	if err != nil {
 		return nil, err
+	}
+	if n.PageCount <= 0 {
+		inst.FPDF_CloseDocument(&requests.FPDF_CloseDocument{Document: doc})
+		delete(eng.docs, path)
+		if f := eng.files[path]; f != nil {
+			f.Close()
+			delete(eng.files, path)
+		}
+		return nil, errors.New("PDF has no readable pages")
 	}
 	sizes := make([][2]float32, n.PageCount)
 	for i := range sizes {

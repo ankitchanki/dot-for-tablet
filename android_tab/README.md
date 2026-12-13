@@ -51,7 +51,7 @@ adb install -r android_tab/build/dot-android-tab.apk
   from Android Files. [Note import limits](../docs/tablet-note-import.md)
 - Under **Settings → Writing → PenDock**, tap **Preview** for a replayable
   guide. PenDock starts off. Its controls run inside the notebook, with no
-  separate app or accessibility service.
+  separate app or accessibility service. Tap Pen to browse nibs, then pick one to configure its size, stroke pattern and color. Color opens swatches, a recent-color pin, and a custom picker.
 - Local diagnostics are opt-in and compiled only when building with
   `DOT_TABLET_DIAGNOSTICS=1`. [How to record a short test](../docs/tablet-preview-diagnostics.md)
 

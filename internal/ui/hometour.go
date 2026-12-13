@@ -40,7 +40,7 @@ func homeTourSteps() []tourStep {
 		{title: "Open or import", body: "Choose a PDF to annotate, or open a notebook, Markdown or HTML notes.", target: func(a *App) image.Rectangle { return a.homeRect("open") }},
 		{title: "Templates", body: "Find page layouts for notes, planners and more.", target: func(a *App) image.Rectangle { return a.homeRect("templates") }},
 		{title: "Find your notebooks", body: "Search by name or #tag. Touch and hold a card for notebook actions.", target: func(a *App) image.Rectangle { return a.homeRect("search") }},
-		{title: "Make it yours", body: "Settings is beside your local profile and the theme switch. No account is required.", target: func(a *App) image.Rectangle { return a.homeRect("settings-shortcut") }},
+		{title: "Make it yours", body: "Open Settings from the Library. No account is required.", target: func(a *App) image.Rectangle { return a.homeRect("settings-shortcut") }},
 	}
 }
 

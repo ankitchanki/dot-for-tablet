@@ -40,16 +40,17 @@ type errWriter struct {
 var exeSuffix string
 
 type manifestData struct {
-	AppID          string
-	Version        Semver
-	MinSDK         int
-	TargetSDK      int
-	Permissions    []string
-	Features       []string
-	IconSnip       string
-	AppName        string
-	Schemes        []string
-	PackageQueries []string
+	AppID              string
+	Version            Semver
+	MinSDK             int
+	TargetSDK          int
+	Permissions        []string
+	Features           []string
+	IconSnip           string
+	AppName            string
+	Schemes            []string
+	PackageQueries     []string
+	TabletPrivateVault bool
 }
 
 const (
@@ -497,16 +498,17 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 	permissions, features := getPermissions(perms)
 	appName := bi.name // dot!: the name as given ("dot"), not capitalised
 	manifestSrc := manifestData{
-		AppID:          bi.appID,
-		Version:        bi.version,
-		MinSDK:         minSDK,
-		TargetSDK:      targetSDK,
-		Permissions:    permissions,
-		Features:       features,
-		IconSnip:       iconSnip,
-		AppName:        appName,
-		Schemes:        bi.schemes,
-		PackageQueries: bi.packageQueries,
+		AppID:              bi.appID,
+		Version:            bi.version,
+		MinSDK:             minSDK,
+		TargetSDK:          targetSDK,
+		Permissions:        permissions,
+		Features:           features,
+		IconSnip:           iconSnip,
+		AppName:            appName,
+		Schemes:            bi.schemes,
+		PackageQueries:     bi.packageQueries,
+		TabletPrivateVault: (bi.appID == "app.dot.tablet" || bi.appID == "app.dot.tablet.forkpreview") && os.Getenv("DOT_TABLET_PRIVATE_VAULT") == "1",
 	}
 	tmpl, err := template.New("test").Parse(
 		`<?xml version="1.0" encoding="utf-8"?>
@@ -524,7 +526,25 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 	<uses-sdk android:minSdkVersion="{{.MinSDK}}" android:targetSdkVersion="{{.TargetSDK}}" />
 {{range .Permissions}}	<uses-permission android:name="{{.}}"/>
 {{end}}{{range .Features}}	<uses-feature android:{{.}} android:required="false"/>
+{{end}}{{if .TabletPrivateVault}}
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 {{end}}	<application {{.IconSnip}} android:label="{{.AppName}}">
+    {{if .TabletPrivateVault}}
+        <activity android:name="app.dot.TabletPrivateNoteActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="{{.AppID}}.privateNote"
+            android:launchMode="singleTask"
+            android:documentLaunchMode="never"
+            android:label="Private note"
+            android:windowSoftInputMode="adjustResize" />
+    {{end}}
+		{{if eq .AppID "app.dot.tablet" "app.dot.tablet.forkpreview"}}
+		<provider android:name="app.dot.TabletShareProvider"
+			android:authorities="{{.AppID}}.share"
+			android:exported="false"
+			android:grantUriPermissions="true" />
+		{{end}}
 		<activity android:name="org.gioui.GioActivity"
 			{{if eq .AppID "app.dot.tablet" "app.dot.tablet.forkpreview"}}android:enableOnBackInvokedCallback="true" android:resizeableActivity="true"{{end}}
 			android:label="{{.AppName}}"
@@ -548,6 +568,8 @@ func exeAndroid(tmpDir string, tools *androidTools, bi *buildInfo, extraJars, pe
 				<data android:mimeType="text/x-markdown" />
 				<data android:mimeType="text/plain" />
 				<data android:mimeType="application/pdf" />
+				<data android:mimeType="application/epub+zip" />
+				<data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
 				<data android:mimeType="image/png" />
 				<data android:mimeType="image/jpeg" />
 				<data android:mimeType="image/webp" />
@@ -1190,6 +1212,17 @@ func tabletActivity(tmpDir string, sources []string, diagnostics bool) error {
 		b = bytes.Replace(b, []byte(destroy), []byte("app.dot.TabletPenText.detach(this); app.dot.TabletHTML.detach(this); "+destroy), 1)
 		b = bytes.Replace(b, []byte(pause), []byte("app.dot.TabletHTML.pause(this, true); "+pause), 1)
 		b = bytes.Replace(b, []byte(resume), []byte(resume+" app.dot.TabletHTML.pause(this, false);"), 1)
+		const viewField = "private GioView view;"
+		const start, stop = "view.start();", "view.stop();"
+		for _, hook := range []string{viewField, start, stop} {
+			if bytes.Count(b, []byte(hook)) != 1 {
+				return errors.New("review tablet hardware input handling: GioActivity lifecycle changed")
+			}
+		}
+		b = bytes.Replace(b, []byte(viewField), []byte(viewField+
+			"\n\tprivate final app.dot.TabletInputDevices tabletInputDevices = new app.dot.TabletInputDevices();"), 1)
+		b = bytes.Replace(b, []byte(start), []byte("tabletInputDevices.start(this); "+start), 1)
+		b = bytes.Replace(b, []byte(stop), []byte("tabletInputDevices.stop(); "+stop), 1)
 		if diagnostics {
 			for call, hook := range map[string]string{
 				"view.start();": "app.dot.TabletDiagnostics.lifecycle(true); ",
@@ -1233,6 +1266,25 @@ func tabletGioView(tmpDir string, sources []string) error {
 			"window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS); "+
 				"window.setStatusBarColor(android.graphics.Color.TRANSPARENT); "+
 				"if (Build.VERSION.SDK_INT >= 29) window.setStatusBarContrastEnforced(false);"), 1)
+		const genericMotion = "public boolean onGenericMotionEvent(MotionEvent event) {"
+		const hoverMotion = "protected boolean dispatchHoverEvent(MotionEvent event) {"
+		const touchMotion = "public boolean onTouchEvent(MotionEvent event) {"
+		const pauseView = "public void pause() {"
+		const destroyView = "public void destroy() {"
+		for _, signature := range []string{genericMotion, hoverMotion, touchMotion, pauseView, destroyView} {
+			if bytes.Count(b, []byte(signature)) != 1 {
+				return errors.New("review tablet barrel button dispatch: GioView event handling changed")
+			}
+		}
+		b = bytes.Replace(b, []byte(genericMotion), []byte(genericMotion+"\n\t\ttabletBarrelButtons.generic(event);"), 1)
+		b = bytes.Replace(b, []byte("@Override "+genericMotion), []byte(
+			"private final app.dot.TabletBarrelButtons tabletBarrelButtons = new app.dot.TabletBarrelButtons();\n\n\t@Override "+genericMotion), 1)
+		// Android routes pointer hover here, separately from generic button events.
+		b = bytes.Replace(b, []byte(hoverMotion), []byte(hoverMotion+"\n\t\tif (!accessManager.isTouchExplorationEnabled()) tabletBarrelButtons.generic(event);"), 1)
+		b = bytes.Replace(b, []byte(touchMotion), []byte(touchMotion+"\n\t\ttabletBarrelButtons.contact(event);"), 1)
+		for _, signature := range []string{pauseView, destroyView} {
+			b = bytes.Replace(b, []byte(signature), []byte(signature+"\n\t\ttabletBarrelButtons.cancel();"), 1)
+		}
 		if os.Getenv("DOT_TABLET_PREDICTION") == "1" {
 			const beforeDispatch = "\n\t\tdispatchMotionEvent(event);\n\t\treturn true;\n\t}\n\n\tprivate void setCursor"
 			if bytes.Count(b, []byte(beforeDispatch)) != 1 {

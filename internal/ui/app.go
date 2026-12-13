@@ -214,6 +214,9 @@ func newFromDefaults(s settings.Settings) *document.Document {
 	if dp := s.DefaultPage; dp.W > 0 && dp.H > 0 {
 		d.Pages[0] = document.NewPage(dp.W, dp.H, document.Style(dp.Style),
 			color.NRGBA{dp.Color[0], dp.Color[1], dp.Color[2], dp.Color[3]})
+		if document.ValidGridStep(dp.GridStep) {
+			d.Pages[0].Background.GridStep = dp.GridStep
+		}
 		if dp.ImagePath != "" {
 			bg := &d.Pages[0].Background
 			bg.Type, bg.ImagePath, bg.Soften = "pixmap", dp.ImagePath, dp.Soften
@@ -327,10 +330,15 @@ func (a *App) setPaperColor(c color.NRGBA, commit bool) {
 }
 
 type App struct {
+	tabletSession    *tabletSession
+	studyPlanner     studyPlannerState
 	pageNotes        pdfPageNotesState
 	studyLinks       studyLinkUI
 	pageNotesParent  *App
 	backupParent     *App
+	barrelUI         tabletBarrelUI
+	radial           tabletRadial
+	pageDisplay      readerDisplayState
 	pageNoteDraft    string
 	pageNoteObserved uint64
 	pageNoteSeenAt   time.Time
@@ -342,12 +350,13 @@ type App struct {
 	th               *material.Theme
 	exp              *explorer.Explorer
 
-	doc        *document.Document
-	hist       *document.History
-	pageLayers pageLayerPanel
-	in         *input.Provider
-	cv         *canvas.Canvas
-	cfg        settings.Settings
+	doc          *document.Document
+	hist         *document.History
+	pageLayers   pageLayerPanel
+	readerChrome tabletReaderChrome
+	in           *input.Provider
+	cv           *canvas.Canvas
+	cfg          settings.Settings
 
 	opts         Options
 	id           int64
@@ -379,13 +388,16 @@ type App struct {
 	moves                                               map[*widget.Clickable]move
 	slides                                              map[any]slide
 	exportUI                                            exportState
+	readerExportUI                                      readerExportState
 	homeLogo                                            widget.Clickable
 	pointerAt                                           image.Point          // last pointer position in the window
 	hoverSeen                                           map[string]time.Time // corner -> last time the pointer was near
 	tourUI                                              tourState
 
 	backShift, guideShift float32 // signed progress of Android predictive Back
+	readerBack            readerBackPreviewState
 	barUI                 tabletBarState
+	tabletTitleUI         tabletTitleState
 	penDock               penDockState // optional tablet tools; empty on desktop
 
 	// Colour picking.
@@ -481,6 +493,7 @@ type App struct {
 	selColors                                                        [8]widget.Clickable
 	selectAll                                                        widget.Clickable
 	zoomIn, zoomOut, fit                                             widget.Clickable
+	tabletBottomHideHovered                                          bool
 	pagePrev, pageNext, addPage                                      widget.Clickable
 	pageUp, pageDown, pageDup, pageDel                               widget.Clickable
 	paperStyles                                                      [5]widget.Clickable
@@ -495,7 +508,10 @@ type App struct {
 	customW, customH                                                 widget.Editor
 	thumbs, setupList, styleList                                     widget.List
 	thumbClicks                                                      []widget.Clickable
+	pagesPopup                                                       pagesPopupState
+	librarySwitch                                                    librarySwitcher
 	pdfOutline                                                       outlinePanel
+	pdfHighlights                                                    pdfHighlightIndex
 	chapters                                                         chapterPanelState
 	recall                                                           recallDialogState
 }
@@ -517,7 +533,11 @@ func Run(w *app.Window, path string, opts Options) error {
 	th.Palette = material.Palette{Fg: cText, Bg: cSurface, ContrastBg: cAccent, ContrastFg: cWhite}
 	a := newApp(w, th, explorer.NewExplorer(w), input.NewProvider(), opts)
 	in := a.in
-	applyTheme(a.cfg.Theme == "light", th)
+	applyTheme(a.cfg.Theme == "light" || tabletHomePenPreview && a.cfg.Theme == "", th)
+	if touchUI {
+		a.tabletSession = newTabletSession(a.cfg.TabletSessionSummary)
+		defer a.tabletSession.close()
+	}
 
 	if path != "" {
 		// Show the window at once; big notebooks load in the background.
@@ -527,6 +547,12 @@ func Run(w *app.Window, path string, opts Options) error {
 			a.openAsync(path, nil)
 		}
 	} else if last := a.lastNotebook(); a.id == 1 && a.cfg.OpenLast && last != "" {
+		if touchUI {
+			// Keep Home as a useful fallback if the file disappears,
+			// is locked, or cannot be loaded after its existence check.
+			a.home = true
+			a.scanNotes()
+		}
 		a.openAsync(last, nil) // the first window
 	} else {
 		a.home = true // start on Home: all your notebooks
@@ -538,6 +564,7 @@ func Run(w *app.Window, path string, opts Options) error {
 	idle := a
 	var back windowBack
 	var chrome tabletWindowChrome
+	tabletWindowFocused := false
 	stopIdle := make(chan struct{})
 	defer close(stopIdle)
 	go idle.releaseMemoryWhenIdle(stopIdle)
@@ -559,13 +586,19 @@ func Run(w *app.Window, path string, opts Options) error {
 			return e.Err
 		case app.ViewEvent:
 			if !e.Valid() {
+				tabletWindowFocused = false
+				a.tabletSession.stopForeground()
+				a.studyPlannerBlur(time.Now())
 				a.suspendPageNotes()
 				a.flushPDFViews()
 			}
 			in.Attach(e)
 			back.attach(e)
 		case app.ConfigEvent:
-			if !e.Config.Focused {
+			tabletWindowFocused = e.Config.Focused
+			if !tabletWindowFocused {
+				a.tabletSession.stopForeground()
+				a.studyPlannerBlur(time.Now())
 				a.suspendPageNotes()
 			}
 		case *app.ClosingEvent:
@@ -578,21 +611,31 @@ func Run(w *app.Window, path string, opts Options) error {
 			t0 := time.Now()
 			gtx := app.NewContext(&ops, e)
 			a.drainResults()
+			a.drainTabletHTMLRenames()
 			if a.pane != nil {
 				a.pane.drainResults()
 			}
-			a.pollTabletOpen()
 			callbackEnd := diagnosticFrameMark()
 			back.frame(a)
 			// A tablet draws its own controls. Do not build an invisible menu,
 			// copy Recents or query focus for every frame.
 			a.diagnosticPenDockReset()
-			a.layoutWindow(scaled(gtx, float32(uiScale)/100))
+			lg := scaled(gtx, float32(uiScale)/100)
+			a.tabletRadialSetInset(image.Pt(e.Metric.Dp(e.Insets.Left), e.Metric.Dp(e.Insets.Top)))
+			a.layoutWindow(lg)
+			a.pollTabletBarrel(gtx)
+			a.tabletRadialView(lg)
+			a.tabletSession.frame(gtx, a, tabletWindowFocused)
+			a.studyPlannerTick(gtx, tabletWindowFocused)
 			chrome.draw(w, a, e, gtx)
 			back.sync(a)
 			t1 := time.Now()
 			e.Frame(gtx.Ops)
 			a.diagnosticFrame(e.Now, t0, callbackEnd, t1, e.Size)
+			// Native Open with can arrive during startup. Submit the first frame
+			// before doing any import work so PDF initialization cannot compete
+			// with creating the first visible window surface.
+			a.pollTabletOpen()
 			if os.Getenv("DOT_DEBUG") != "" {
 				fmt.Fprintf(os.Stderr, "frame layout=%v gpu=%v\n", t1.Sub(t0).Round(time.Microsecond), time.Since(t1).Round(time.Microsecond))
 			}
@@ -603,7 +646,7 @@ func Run(w *app.Window, path string, opts Options) error {
 // lastNotebook is the last one open that's still there.
 func (a *App) lastNotebook() string {
 	for _, p := range a.cfg.Recent {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			return p
 		}
 	}
@@ -638,6 +681,12 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 	a.customH.SetText("297")
 	a.applySettings()
 	motionOff, a.homeUI.byName = cfg.NoMotion, cfg.SortByName
+	if tabletHomePenPreview {
+		a.homeUI.dateGroups.mode = libraryDateMode(cfg.LibraryDateOrder)
+		if a.homeUI.dateGroups.mode != "" {
+			a.homeUI.byName = false
+		}
+	}
 	accentName = cfg.Accent
 	setUIScale(cfg.UIScale)
 	a.opts, a.id = opts, windowSeq.Add(1)
@@ -652,6 +701,7 @@ func newApp(w *app.Window, th *material.Theme, exp *explorer.Explorer, in *input
 
 func (a *App) applySettings() {
 	s, cv := a.cfg, a.cv
+	a.syncPenDockWritingTray()
 	if setTabletLivePenPreview != nil {
 		a.settingsUI.livePenPreviewAvailable = setTabletLivePenPreview(s.LivePenPreview)
 	}
@@ -665,6 +715,7 @@ func (a *App) applySettings() {
 	cv.HighlighterColor, cv.HighlighterWidth = nrgba(s.HighlighterColor), s.HighlighterWidth
 	cv.HighlightSnap, cv.HighlightHoldMode = s.HighlightSnap, max(0, min(2, s.HighlightHoldMode))
 	cv.EraserRadius, cv.EraserMode = s.EraserRadius, canvas.EraserMode(s.EraserMode)
+	cv.EraseActiveLayerOnly = tabletHomePenPreview && !s.TabletEraseAllLayers
 	cv.ShapeKind, cv.TextSize = ink.Shape(s.ShapeKind), s.TextSize
 	if s.TextFont != "" {
 		cv.TextFont = s.TextFont
@@ -726,6 +777,7 @@ func (a *App) setDocument(d *document.Document, path string) {
 	a.pdfSticky.markers = nil
 	a.dropFind()
 	a.pdfOutline = outlinePanel{}
+	a.pdfHighlights = pdfHighlightIndex{}
 	a.chapters = chapterPanelState{}
 	a.recall = recallDialogState{}
 	a.resetExport()
@@ -923,7 +975,7 @@ func (a *App) doOpen() {
 	if touchUI {
 		// Keep Files unrestricted: providers may identify Markdown as
 		// text/markdown, text/plain or just application/octet-stream.
-		exts = append(exts, "md", "markdown", "html", "htm", "xhtml", "txt")
+		exts = append(exts, "md", "markdown", "html", "htm", "xhtml", "txt", "epub", "docx")
 		dir, format = a.cfg.Dir(), a.newExt()
 	}
 	a.async(func() func() {
@@ -1284,7 +1336,7 @@ func (a *App) doSave(as bool, quiet bool) {
 				return func() {
 					if err != nil {
 						a.notify("Save failed: " + err.Error())
-					} else {
+					} else if !touchUI {
 						a.notify("Saved a copy · " + pickedName(wc, ""))
 					}
 				}
@@ -1311,7 +1363,8 @@ func (a *App) savedUpTo(path string, err error, msg string, edits uint64) {
 	if a.pageNotesParent == nil {
 		a.cfg.AddRecent(path)
 	}
-	if msg != "" {
+	// Stay out of the writing area on tablets; a failed save still notifies.
+	if msg != "" && !touchUI {
 		a.notify(msg + " · " + filepath.Base(path))
 	}
 }
@@ -1487,6 +1540,9 @@ func (a *App) redo() {
 // ---- frame ----
 
 func (a *App) layout(gtx C) {
+	if a.drawReaderBackPreview(gtx) {
+		return
+	}
 	a.pageChanges()
 	// Each window has its own material theme: keep it on the app's theme.
 	a.th.Palette.Fg, a.th.Palette.Bg = cText, cSurface
@@ -1592,6 +1648,7 @@ func (a *App) layout(gtx C) {
 	a.linkDialog(gtx)
 	a.studyComposerView(gtx)
 	a.recallDialog(gtx)
+	a.tabletTitleDialog(gtx)
 	a.palette(gtx)
 }
 
@@ -1651,7 +1708,7 @@ func (a *App) addPageAtEnd() {
 // shortcuts must not fire.
 func (a *App) typing(gtx C) bool {
 	return a.cv.Editing() || gtx.Source.Focused(&a.chapters.title) || gtx.Source.Focused(&a.pdfSticky.editor) || a.boxUI.typing(gtx) || gtx.Source.Focused(&a.customW) || gtx.Source.Focused(&a.customH) ||
-		gtx.Source.Focused(&a.penPicker.hex) || gtx.Source.Focused(&a.paperPicker.hex) ||
+		a.penDockTyping(gtx) || a.tabletRadialTyping(gtx) || gtx.Source.Focused(&a.penPicker.hex) || gtx.Source.Focused(&a.paperPicker.hex) ||
 		gtx.Source.Focused(&a.fillPicker.hex) || gtx.Source.Focused(&a.homeUI.search) ||
 		gtx.Source.Focused(&a.homeUI.renameEd) || gtx.Source.Focused(&a.homeUI.tagEdit.ed) || gtx.Source.Focused(&a.exportUI.from) ||
 		gtx.Source.Focused(&a.exportUI.to) || gtx.Source.Focused(&a.linkUI.field) ||
@@ -1722,7 +1779,7 @@ func (a *App) handleKeys(gtx C) {
 		if !ok {
 			continue
 		}
-		if touchUI && a.penDockKey(e) {
+		if a.tabletRadialKey(gtx, e) || a.readerLayerKey(gtx, e) || touchUI && a.penDockKey(e) {
 			continue
 		}
 		if debugKeys {
@@ -1750,6 +1807,12 @@ func (a *App) handleKeys(gtx C) {
 			continue
 		}
 		// The export dialog is modal: Return exports, Esc closes.
+		if a.readerExportOpen() {
+			if e.Name == key.NameEscape {
+				a.readerCloseExportChooser()
+			}
+			continue
+		}
 		if a.exportUI.on && !a.home {
 			switch e.Name {
 			case key.NameReturn, key.NameEnter:
@@ -1891,9 +1954,9 @@ func (a *App) handleKeys(gtx C) {
 		case e.Name == key.NameDeleteBackward || e.Name == key.NameDeleteForward:
 			a.cv.DeleteSelection()
 		case e.Name == key.NamePageDown:
-			a.cv.ScrollToPage(a.cv.Current() + 1)
+			a.cv.StepPage(1, gtx.Now, motionOff)
 		case e.Name == key.NamePageUp:
-			a.cv.ScrollToPage(a.cv.Current() - 1)
+			a.cv.StepPage(-1, gtx.Now, motionOff)
 		}
 	}
 }

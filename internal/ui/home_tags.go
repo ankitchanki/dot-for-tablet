@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -66,7 +67,7 @@ type tagCount struct {
 func (a *App) libraryTags() []tagCount {
 	count := map[string]int{}
 	for _, n := range a.homeUI.all {
-		for _, t := range marks.Of(n.path).Tags {
+		for _, t := range a.libraryFileMark(n.path).Tags {
 			count[t]++
 		}
 	}
@@ -89,9 +90,21 @@ func (a *App) notesToShow(query string) (shown []*noteInfo, pinned int) {
 			return slices.ContainsFunc(tags, func(t tagCount) bool { return t.tag == tag })
 		}
 		for _, n := range h.all {
-			if marks.Match(n.name, marks.Of(n.path), query, known) {
+			if marks.Match(n.name, a.libraryFileMark(n.path), query, known) {
 				shown = append(shown, n)
 			}
+		}
+		if tabletHomePenPreview {
+			pinnedNotes, rest := make([]*noteInfo, 0), make([]*noteInfo, 0, len(shown))
+			for _, n := range shown {
+				if marks.Of(n.path).Pinned {
+					pinnedNotes = append(pinnedNotes, n)
+				} else {
+					rest = append(rest, n)
+				}
+			}
+			pinned = len(pinnedNotes)
+			shown = append(pinnedNotes, rest...)
 		}
 	} else {
 		from := h.notes
@@ -115,6 +128,8 @@ func (a *App) notesToShow(query string) (shown []*noteInfo, pinned int) {
 		slices.SortStableFunc(shown[:pinned], byName)
 		slices.SortStableFunc(shown[pinned:], byName)
 	}
+	shown, pinned = a.filteredLibraryDates(shown, pinned, time.Local)
+	shown, pinned = a.filterBySavedLibraryKind(shown, pinned)
 	// Those from other folders have no preview yet.
 	var todo []*noteInfo
 	for _, n := range shown {
@@ -284,7 +299,12 @@ func (a *App) cardTags(gtx C, n *noteInfo, tags []string, w int) {
 	gtx.Constraints = layout.Constraints{Max: image.Pt(w, tagLineH(gtx))}
 	gap, x := gtx.Dp(4), 0
 	for i, tag := range tags[:min(len(tags), len(n.tagBtns))] {
-		m := recordWidget(gtx, func(gtx C) D { return a.tagChip(gtx, &n.tagBtns[i], tag, "", 11, false) })
+		m := recordWidget(gtx, func(gtx C) D {
+			if a.homeUI.reference.active {
+				return a.referenceTagChip(gtx, &n.tagBtns[i], tag, 10.8, false)
+			}
+			return a.tagChip(gtx, &n.tagBtns[i], tag, "", 11, false)
+		})
 		room := w - x
 		if i < len(tags)-1 {
 			room -= gtx.Dp(26) // for "+2"
@@ -381,7 +401,7 @@ func (a *App) tagField(gtx C, full bool) D {
 	m := recordWidget(gtx, func(gtx C) D {
 		return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			ed := material.Editor(a.th, &e.ed, "Add a tag, then press Return")
+			ed := material.Editor(a.th, &e.ed, withHardwareHint("Add a tag", "Enter to add"))
 			ed.Color, ed.HintColor, ed.TextSize = cText, cMuted, unit.Sp(14)
 			return ed.Layout(gtx)
 		})
@@ -395,4 +415,13 @@ func (a *App) tagField(gtx C, full bool) D {
 		e.focus = false
 	}
 	return m.dims
+}
+
+// Use inherited folder tags only for Library filters. Card tag editing
+// continues to edit the file's own mark.
+func (a *App) libraryFileMark(path string) marks.Mark {
+	if !tabletHomePenPreview {
+		return marks.Of(path)
+	}
+	return marks.LibraryMark(a.cfg.Dir(), path)
 }

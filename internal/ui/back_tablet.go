@@ -14,13 +14,43 @@ const (
 	backRecall
 	backStudy
 	backFeatureGuide
+	backPenDock
+	backRename
+	backReaderExport
+	backLibraryPanel
+	backStudyPlanner
+	backQuickTools
+	backReaderPanel
+	backReaderLibrary
+	backReaderPopover
 )
 
-// Settings has two real destinations. Other screens keep Android's
-// normal Back, including cross-task and back-to-launcher previews.
+// Register app-owned destinations only. Android retains its native Back
+// or cross-task preview whenever the current screen owns no return route.
 func (a *App) backDestination() backRoute {
+	if a.tabletRadialOpen() {
+		return backQuickTools
+	}
+	if a.readerDisplayOpen() || a.readerLayersOpen() || a.pane != nil && (a.pane.readerDisplayOpen() || a.pane.readerLayersOpen()) {
+		return backReaderPanel
+	}
+	if a.studyPlannerOpen() {
+		return backStudyPlanner
+	}
+	if a.readerExportOpen() || a.pane != nil && a.pane.readerExportOpen() {
+		return backReaderExport
+	}
+	if a.homeLibraryPanelOpen() {
+		return backLibraryPanel
+	}
+	if a.tabletRenameOpen() || a.pane != nil && a.pane.tabletRenameOpen() {
+		return backRename
+	}
 	if a.featureGuide.open || a.pane != nil && a.pane.featureGuide.open {
 		return backFeatureGuide
+	}
+	if a.penDock.wheel.open || a.penDock.writing.visible || a.pane != nil && (a.pane.penDock.wheel.open || a.pane.penDock.writing.visible) {
+		return backPenDock
 	}
 	if a.recall.mode != recallOff && !a.home {
 		return backRecall
@@ -43,7 +73,19 @@ func (a *App) backDestination() backRoute {
 	if !a.home && a.settingsUI.over {
 		return backNotebook
 	}
+	if a.readerBackEligible() {
+		if a.showPages || a.showMenu || a.showSetup || a.showStyle {
+			return backReaderPopover
+		}
+		if a.homeUI.sig != 0 && a.path != "" {
+			return backReaderLibrary
+		}
+	}
 	return backSystem
+}
+
+func readerBackOwnsDocument(route backRoute) bool {
+	return route == backReaderLibrary || route == backReaderPopover
 }
 
 type backGesture struct {
@@ -65,10 +107,28 @@ func (g *backGesture) change(token int32, p float32, commit bool) bool {
 func (g backGesture) apply(a *App, route backRoute) {
 	a.backShift, a.guideShift = 0, 0
 	if route == backSystem || route != a.backDestination() {
+		a.readerBack.reset()
 		return
 	}
+	if readerBackOwnsDocument(route) {
+		if !g.commit && !motionOff && g.progress != 0 {
+			a.readerBack.route, a.readerBack.progress = route, g.progress
+			return
+		}
+		a.readerBack.reset()
+		if g.commit {
+			switch route {
+			case backReaderLibrary:
+				a.goHome()
+			case backReaderPopover:
+				a.showPages, a.showMenu, a.showSetup, a.showStyle = false, false, false, false
+			}
+		}
+		return
+	}
+	a.readerBack.reset()
 	if !g.commit {
-		if !motionOff && route != backRecall && route != backStudy && route != backFeatureGuide {
+		if !motionOff && route != backRecall && route != backStudy && route != backFeatureGuide && route != backPenDock && route != backRename && route != backReaderExport && route != backLibraryPanel && route != backStudyPlanner && route != backQuickTools && route != backReaderPanel {
 			if route == backSettings {
 				a.guideShift = g.progress
 			} else {
@@ -78,6 +138,29 @@ func (g backGesture) apply(a *App, route backRoute) {
 		return
 	}
 	switch route {
+	case backReaderPanel:
+		for _, p := range []*App{a, a.pane} {
+			if p != nil {
+				p.closeReaderLayers()
+				p.closeReaderDisplay()
+			}
+		}
+	case backQuickTools:
+		a.tabletRadialClose()
+	case backStudyPlanner:
+		a.closeStudyPlanner()
+	case backReaderExport:
+		a.readerCloseExportChooser()
+		if a.pane != nil {
+			a.pane.readerCloseExportChooser()
+		}
+	case backLibraryPanel:
+		a.closeHomeLibraryPanel()
+	case backRename:
+		a.tabletRenameClose()
+		if a.pane != nil {
+			a.pane.tabletRenameClose()
+		}
 	case backHome:
 		a.leavePages()
 	case backNotebook:
@@ -89,6 +172,16 @@ func (g backGesture) apply(a *App, route backRoute) {
 			a.featureGuide.open = false
 		} else if a.pane != nil {
 			a.pane.featureGuide.open = false
+		}
+	case backPenDock:
+		p := &a.penDock
+		if !p.wheel.open && !p.writing.visible && a.pane != nil {
+			p = &a.pane.penDock
+		}
+		if p.writing.visible {
+			p.writing.dismiss()
+		} else {
+			p.wheel.back()
 		}
 	case backRecall:
 		a.recall.closing = true

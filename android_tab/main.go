@@ -1,6 +1,6 @@
 //go:build android
 
-// Command android_tab starts Dot for Tablet in Android app-private storage.
+// Command android_tab starts dot for tablet in Android app-private storage.
 package main
 
 import (
@@ -21,7 +21,7 @@ func main() {
 	update.ApplyStaged() // an installed update's APK goes
 	go func() {
 		w := new(app.Window)
-		w.Option(app.Title("Dot for Tablet"))
+		w.Option(app.Title("dot for tablet"))
 		if err := ui.Run(w, "", ui.Options{}); err != nil {
 			log.Print(err)
 		}

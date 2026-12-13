@@ -72,11 +72,12 @@ func (a *App) toggleSplit() {
 		return
 	}
 	p := newApp(a.w, a.th, a.exp, a.in, a.opts)
+	p.tabletSession = a.tabletSession // one foreground window, not one timer per pane
 	p.isPane = true
 	p.home = true
 	p.scanNotes()
 	a.pane, a.paneActive = p, true
-	if a.splitFrac == 0 {
+	if readerMenuV2 || a.splitFrac == 0 {
 		a.splitFrac = 0.5
 	}
 }
@@ -86,6 +87,7 @@ var leftSide, rightSide = new(int), new(int)
 
 // layoutWindow lays out the window: one app, or two side by side.
 func (a *App) layoutWindow(gtx C) {
+	a.tabletRadialClearBounds()
 	a.backupParent = nil
 	if a.pane != nil {
 		a.pane.backupParent = a
@@ -99,6 +101,7 @@ func (a *App) layoutWindow(gtx C) {
 	if p == nil {
 		a.configurePenDockSplit(nil, false)
 		a.keysOff, a.inSplit = false, false
+		a.tabletRadialSetBounds(image.Rectangle{Max: gtx.Constraints.Max})
 		a.layout(gtx)
 		return
 	}
@@ -160,6 +163,11 @@ func (a *App) layoutWindow(gtx C) {
 	right := image.Rect(left+div, head, size.X, size.Y)
 
 	side := func(r image.Rectangle, tag *int, draw func(C)) {
+		if tag == rightSide {
+			p.tabletRadialSetBounds(r)
+		} else {
+			a.tabletRadialSetBounds(r)
+		}
 		t := op.Offset(r.Min).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(r.Size())

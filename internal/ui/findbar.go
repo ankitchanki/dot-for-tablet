@@ -141,9 +141,15 @@ func (a *App) findBar(gtx C) D {
 				}
 				return layout.Inset{Left: 8, Right: 4}.Layout(gtx, func(gtx C) D { return a.text(gtx, msg, col, 12.5) })
 			}),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &s.prev, gUp, false, "Previous  "+kb(kSC|kShift, "G").label()) }),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &s.next, gDown, false, "Next  ↵") }),
-			layout.Rigid(func(gtx C) D { return a.iconBtn(gtx, &s.close, gClose, false, "Close  Esc") }),
+			layout.Rigid(func(gtx C) D {
+				return a.iconBtnFeedback(gtx, &s.prev, gUp, false, withHardwareHint("Previous", kb(kSC|kShift, "G").label()), false)
+			}),
+			layout.Rigid(func(gtx C) D {
+				return a.iconBtnFeedback(gtx, &s.next, gDown, false, withHardwareHint("Next", "Enter"), false)
+			}),
+			layout.Rigid(func(gtx C) D {
+				return a.iconBtnFeedback(gtx, &s.close, gClose, false, withHardwareHint("Close", "Esc"), false)
+			}),
 		)
 	})
 }

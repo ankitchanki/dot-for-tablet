@@ -23,6 +23,7 @@ import (
 
 	"dot/internal/canvas"
 	"dot/internal/document"
+	"dot/internal/marks"
 )
 
 const maxNoteBytes = 1 << 20
@@ -36,6 +37,17 @@ func (a *App) importTextNote(r io.Reader, name, dir, format string) func() {
 		return a.importStyledHTML(r, name, dir)
 	}
 	switch ext {
+	case ".epub", ".docx":
+		body, err := prepareBook(r, ext)
+		if err != nil {
+			return func() { a.notify("Couldn't open book: " + err.Error()) }
+		}
+		path, err := saveStyledHTML(body, dir, name)
+		if err != nil {
+			return func() { a.notify("Couldn't keep a local reading copy.") }
+		}
+		markErr := marks.SetSourceKind(path, strings.ToUpper(strings.TrimPrefix(ext, ".")))
+		return func() { a.marked(markErr); a.openStyledHTML(path, nil) }
 	case ".md", ".markdown", ".txt":
 	default:
 		return nil
@@ -49,7 +61,13 @@ func (a *App) importTextNote(r io.Reader, name, dir, format string) func() {
 		return func() { a.notify("Couldn't save imported notebook: " + err.Error()) }
 	}
 
+	kind := "MD"
+	if ext == ".txt" {
+		kind = "TXT"
+	}
+	markErr := marks.SetSourceKind(path, kind)
 	return func() {
+		a.marked(markErr)
 		a.switchToImport(func() {
 			a.setDocument(d, path)
 			a.home = false

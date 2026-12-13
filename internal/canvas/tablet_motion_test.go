@@ -158,3 +158,23 @@ func TestTabletFlickTinyFrameAndPageJump(t *testing.T) {
 		t.Fatalf("page navigation inherited flick timing: pan %v, want %v", c.pan.Y, want)
 	}
 }
+
+func TestTabletFlickUsesElapsedTimeAfterMissedFrame(t *testing.T) {
+	for _, sign := range []float32{1, -1} {
+		tt := newTouchTest(t)
+		c := tt.c
+		c.contentH, c.pan.Y, c.panTarget = 6000, 2500, 2500+sign*1200
+		c.scrolling, c.flickLeft = true, 600*time.Millisecond
+		start := c.lastFrame
+		c.now = start.Add(200 * time.Millisecond)
+		c.animate(tt.gtx)
+		if want := 2500 + sign*1200*(1-float32(4)/9); math.Abs(float64(c.pan.Y-want)) > 0.1 || c.flickLeft != 400*time.Millisecond {
+			t.Fatalf("200ms delayed frame leaves pan %v and %v remaining; want %v and 400ms", c.pan.Y, c.flickLeft, want)
+		}
+		c.now = start.Add(600 * time.Millisecond)
+		c.animate(tt.gtx)
+		if c.scrolling || c.pan.Y != c.panTarget {
+			t.Fatal("flick didn't finish at its scheduled wall time")
+		}
+	}
+}

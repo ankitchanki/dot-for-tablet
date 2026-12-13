@@ -41,6 +41,12 @@ mkdir -p android_tab/build
 jdir=$(mktemp -d)
 set -- android_tab/java/app/dot/*.java
 tablet_tags="dottablet"
+# Private note vault is opt-in until Android 11+ device authentication is verified.
+if [ "${DOT_TABLET_PRIVATE_VAULT:-0}" = 1 ]; then
+    export DOT_TABLET_PRIVATE_VAULT
+    set -- "$@" android_tab/vault-java/app/dot/*.java
+    tablet_tags="$tablet_tags,tabletvault"
+fi
 if [ "${DOT_TABLET_PREDICTION:-0}" = 1 ]; then
 	tablet_tags="$tablet_tags,tabletinkprediction"
 fi
@@ -97,8 +103,8 @@ code=$((major * 10000 + minor * 100 + ${patch:-0}))
 export DOT_TABLET_TEXT_EXPORT=1
 # shellcheck disable=SC2086 # $sign is two words or none
 android_tab/build/gogio -target android -arch "$ARCH" -minsdk 28 -targetsdk 34 \
-	-name "Dot for Tablet" -appid app.dot.tablet -version "$VERSION.$code" $sign \
-	-tags "$tablet_tags" -queries io.github.ankitchanki.circlet -icon android_tab/appicon.png -adaptive-res android_tab/launcher \
+	-name "dot for tablet" -appid app.dot.tablet -version "$VERSION.$code" $sign \
+	-tags "$tablet_tags" -icon android_tab/appicon.png -adaptive-res android_tab/launcher \
 	-ldflags "-s -w -X dot/internal/update.Version=$VERSION" \
 	-o android_tab/build/dot-android-tab.apk ./android_tab
 echo "Built android_tab/build/dot-android-tab.apk ($(du -h android_tab/build/dot-android-tab.apk | cut -f1), $ARCH, v$VERSION)"

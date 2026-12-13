@@ -39,6 +39,7 @@ type xPage struct {
 	Infinite   string   `xml:"inkInfinite,attr"`
 	ID         string   `xml:"inkId,attr"`
 	Background xAttrs   `xml:"background"`
+	Transcript string   `xml:"inkReviewedTranscript"`
 	Layers     []xLayer `xml:"layer"`
 }
 
@@ -78,7 +79,7 @@ func Load(r io.Reader) (*Document, error) {
 	d := &Document{}
 	pdfFile := "" // Xournal++ names the PDF only on its first PDF page
 	for _, xp := range x.Pages {
-		p := &Page{Width: xp.Width, Height: xp.Height, Background: parseBackground(xp.Background.Attrs), Infinite: xp.Infinite == "1", ID: xp.ID}
+		p := &Page{Width: xp.Width, Height: xp.Height, Background: parseBackground(xp.Background.Attrs), Infinite: xp.Infinite == "1", ID: xp.ID, ReviewedTranscript: CleanReviewedTranscript(xp.Transcript)}
 		if b := &p.Background; b.Type == "pdf" {
 			if b.PDFPath != "" {
 				pdfFile = b.PDFPath
@@ -125,6 +126,10 @@ func parseBackground(attrs []xml.Attr) (b Background) {
 		case "color":
 			if c, ok := parseColor(a.Value); ok {
 				b.Color = c
+			}
+		case "dotGridStep":
+			if v, err := strconv.ParseFloat(a.Value, 32); err == nil && ValidGridStep(float32(v)) {
+				b.GridStep = float32(v)
 			}
 		case "filename":
 			b.PDFPath = a.Value
@@ -183,6 +188,8 @@ func parseStroke(x xAny) (*Stroke, error) {
 			s.Glitter = a.Value == "1"
 		case "inkLocked":
 			s.Locked = a.Value == "1"
+		case "inkHighlightFavorite":
+			s.Favorite = a.Value == "1"
 		case "inkLink":
 			s.Link = a.Value
 		case "inkCorner":
@@ -318,6 +325,13 @@ func Encode(w io.Writer, d *Document) error {
 		if len(p.Layers) == 0 {
 			b.WriteString("<layer/>\n")
 		}
+		if transcript := CleanReviewedTranscript(p.ReviewedTranscript); transcript != "" {
+			b.WriteString("<inkReviewedTranscript>")
+			if err := xml.EscapeText(b, []byte(transcript)); err != nil {
+				return err
+			}
+			b.WriteString("</inkReviewedTranscript>\n")
+		}
 		for _, l := range p.Layers {
 			b.WriteString("<layer")
 			if l.Name != "" {
@@ -386,6 +400,9 @@ func writeBackground(b *bufio.Writer, bg Background) {
 	writeAttr(b, "type", "solid")
 	writeAttr(b, "color", colorString(bg.Color))
 	writeAttr(b, "style", string(bg.Style))
+	if ValidGridStep(bg.GridStep) {
+		writeAttr(b, "dotGridStep", num(bg.GridStep))
+	}
 	for _, a := range bg.Raw {
 		if a.Name.Local == "config" && string(bg.Style) == rawStyle(bg.Raw) {
 			writeAttr(b, "config", a.Value)
@@ -442,6 +459,9 @@ func writeStroke(b *bufio.Writer, s *Stroke) {
 	}
 	if s.Locked {
 		writeAttr(b, "inkLocked", "1")
+	}
+	if s.Tool == ToolHighlighter && s.Favorite {
+		writeAttr(b, "inkHighlightFavorite", "1")
 	}
 	if s.Link != "" {
 		writeAttr(b, "inkLink", s.Link)

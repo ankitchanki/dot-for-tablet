@@ -9,6 +9,7 @@ import (
 	"testing"
 	"weak"
 
+	"dot/internal/document"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -73,5 +74,46 @@ func BenchmarkTabletPDFStandIn(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestTabletPDFCompletionOnlyInvalidatesVisiblePages(t *testing.T) {
+	isolatedPDFViews(t)
+	c := warmCanvas("scan", 500)
+	defer c.DropCaches()
+	c.scrolling = true
+	first, last := c.Doc.Pages[0], c.Doc.Pages[499]
+	for _, j := range []int{0, 499} {
+		e := rendered(32, 32, 144, c.shared)
+		e.gen = 1
+		pdfs.m[pdfKey{"scan", j}] = e
+	}
+	if !c.syncPDFs([]*document.Page{first}) || first.Version != 1 || last.Version != 0 {
+		t.Fatalf("first screen should repaint without touching page 500: got %d / %d", first.Version, last.Version)
+	}
+	if !c.syncPDFs([]*document.Page{last}) || last.Version != 1 || len(c.pdfSeen) != 1 {
+		t.Fatalf("page 500 should refresh when first seen: got version %d and %d tracked keys", last.Version, len(c.pdfSeen))
+	}
+	if c.syncPDFs([]*document.Page{last}) {
+		t.Fatal("unchanged page caused a second repaint")
+	}
+}
+
+func BenchmarkTabletPDFCompletion(b *testing.B) {
+	c := warmCanvas("long-scan-bench", 5000)
+	defer c.DropCaches()
+	c.scrolling = true
+	page := c.Doc.Pages[37]
+	key := pdfKey{"long-scan-bench", 37}
+	e := rendered(32, 32, 144, c.shared)
+	pdfs.Lock()
+	pdfs.m[key] = e
+	pdfs.Unlock()
+	defer func() { pdfs.Lock(); delete(pdfs.m, key); pdfs.Unlock() }()
+	visible := []*document.Page{page}
+	b.ReportAllocs()
+	for b.Loop() {
+		e.gen++
+		c.syncPDFs(visible)
 	}
 }

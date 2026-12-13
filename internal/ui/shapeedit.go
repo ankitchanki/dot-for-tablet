@@ -224,7 +224,7 @@ func (a *App) boxSection() []any {
 			)
 		},
 		func(gtx C) D {
-			return a.text(gtx, "Sizes in pt (1/72 inch). Drag a side handle to stretch one way; Shift-drag a corner to stretch freely.", cMuted, 12)
+			return a.text(gtx, withHardwareHint("Sizes in pt (1/72 inch). Drag a side handle to stretch one way.", "Shift-drag a corner to stretch freely."), cMuted, 12)
 		},
 	}
 }

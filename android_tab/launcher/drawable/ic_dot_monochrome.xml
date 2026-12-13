@@ -1,20 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Nine wider bands preserve negative space when launchers tint small icons.
-     Only alpha matters; the launcher supplies both wallpaper-derived colors. -->
+<!-- Pen, tablet frame and Dot marker; keep clear of launcher clipping. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <group android:pivotX="54" android:pivotY="54" android:rotation="45">
-        <clip-path android:pathData="M30,54a24,24 0,1 0,48 0a24,24 0,1 0,-48 0Z" />
-        <path android:fillColor="#FFFFFF" android:pathData="
-            M29,30.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,36.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,41.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,47.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,52.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,58.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,63.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,69.4h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z
-            M29,74.9h18v-0.5h14v-0.3h18v3.8H61v-0.3H47v-0.5H29Z" />
-    </group>
+    <path android:pathData="M56,34 H38 Q31,34 31,41 V66 Q31,73 38,73 H69 Q76,73 76,66 V49" android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF" android:strokeWidth="5.5"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M72,32 Q74,30 76,32 L80,36 Q82,38 80,40 L61,59 Q60,60 58,60.5 L51,63 Q49,63.5 49.5,61.5 L52,54 Q52.5,52 54,50.5 Z" android:fillColor="#FFFFFF" />
+    <path android:pathData="M44,56 A3,3 0,1 1,38,56 A3,3 0,1 1,44,56 Z" android:fillColor="#FFFFFF" />
 </vector>

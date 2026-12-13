@@ -25,7 +25,6 @@ This guide describes the [v0.16.19 public preview](https://github.com/ankitchank
 - The dock offers **Pen, Highlighter, Eraser, Undo, Redo**, collapse/expand, and an edge grip. Drag it to the other side. Short panes may show the dock horizontally. Only the active pane owns the dock; no separate overlay app or key mapping.
 - Tap an active Pen or Highlighter again for the inward crescent. Swipe to rotate its choices. The inner ring selects the category; the next ring exposes supported nibs/patterns, numeric width and ±, color swatches, pinned recent colors, and saved presets. Highlighter modes include freehand and straight/hold; text snap depends on selectable PDF text.
 - **Follow pen** is optional. The dock changes sides after repeated finished stylus strokes, not mid-stroke; manual placement turns Follow pen off. On a PDF the rail can add a sticky note. **More → Show drawing tools** restores the broader tool set.
-- **Optional Circlet shortcut** launches the separately installed companion. Dot does not bundle the Google system Circle to Search overlay, remap the Home gesture, or send document/screenshot data to Circlet. The shortcut can be omitted when space is tight.
 
 ## PDF study tools
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -68,7 +69,7 @@ func noteThumb(path string) (t thumb, heavy bool) {
 func makeThumb(path string, info fs.FileInfo) (thumb, bool) {
 	if document.IsDott(path) {
 		if b, pages, err := document.DottPreview(path); err == nil && len(b) > 0 {
-			if img, _, err := image.Decode(bytes.NewReader(b)); err == nil {
+			if img, ok := decodeThumbPNG(b); ok {
 				return thumb{img: img, pages: pages}, false
 			}
 		}
@@ -131,20 +132,42 @@ func readThumbFile(file string) (thumb, bool) {
 	if file == "" {
 		return thumb{}, false
 	}
-	b, err := os.ReadFile(file)
-	if err != nil || len(b) < len(thumbMagic)+5 || string(b[:len(thumbMagic)]) != thumbMagic {
+	rc, err := os.Open(file)
+	if err != nil {
+		return thumb{}, false
+	}
+	const maxCacheBytes = 8 << 20
+	b, err := io.ReadAll(io.LimitReader(rc, maxCacheBytes+1))
+	rc.Close()
+	if err != nil || len(b) > maxCacheBytes || len(b) < len(thumbMagic)+5 || string(b[:len(thumbMagic)]) != thumbMagic {
 		return thumb{}, false
 	}
 	b = b[len(thumbMagic):]
 	t := thumb{pages: int(binary.LittleEndian.Uint32(b)), pdf: b[4] == 1}
-	img, err := png.Decode(bytes.NewReader(b[5:]))
-	if err != nil {
+	img, ok := decodeThumbPNG(b[5:])
+	if !ok {
 		return thumb{}, false
 	}
 	t.img = img
 	now := time.Now()
 	os.Chtimes(file, now, now) // in use: not pruned
 	return t, true
+}
+
+// Cap the decoded raster as well as the input size; a small valid PNG
+// can still decode to millions of pixels. Covers are rebuilt from content
+// if the embedded preview is unsuitable.
+func decodeThumbPNG(b []byte) (image.Image, bool) {
+	cfg, err := png.DecodeConfig(bytes.NewReader(b))
+	const maxDimension = 2048
+	const maxPixels = 2 << 20
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 ||
+		cfg.Width > maxDimension || cfg.Height > maxDimension ||
+		cfg.Width*cfg.Height > maxPixels {
+		return nil, false
+	}
+	img, err := png.Decode(bytes.NewReader(b))
+	return img, err == nil
 }
 
 func writeThumbFile(file string, t thumb) {

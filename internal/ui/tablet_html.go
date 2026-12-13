@@ -86,7 +86,7 @@ func saveStyledHTML(body []byte, dir, name string) (string, error) {
 			suffix = fmt.Sprintf(" %d", i)
 		}
 		dst := filepath.Join(dir, stem+suffix+".html")
-		if err := os.Link(tmp, dst); err == nil {
+		if err := publishSharedPDF(tmp, dst); err == nil {
 			return dst, nil
 		} else if !errors.Is(err, os.ErrExist) {
 			return "", err

@@ -29,8 +29,8 @@ func TestTabletSettingsSkipsHiddenGridClicks(t *testing.T) {
 	n.renameBtn.Clicked(C{})
 	h.avatarBtn.Click()
 	frame()
-	if !h.avatarMenu {
-		t.Fatal("the sidebar must stay active")
+	if h.avatarMenu {
+		t.Fatal("tablet profile picture menu is still reachable")
 	}
 }
 

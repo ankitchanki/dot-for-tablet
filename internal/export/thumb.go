@@ -1,6 +1,7 @@
 package export
 
 import (
+	"context"
 	"image"
 	"image/draw"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"dot/internal/canvas"
 	"dot/internal/document"
+	"dot/internal/pdf"
 )
 
 // One offscreen GPU surface is reused for all thumbnails (creating a GPU
@@ -41,8 +43,21 @@ func releaseIdle() {
 // Thumbnail renders page p scaled to fit a w×h image (the page keeps its
 // aspect ratio; the rest is transparent).
 func Thumbnail(p *document.Page, w, h int) (image.Image, error) {
+	return thumbnail(context.Background(), p, w, h, false)
+}
+
+// SharpPreview snapshots a notebook page at hover quality. A PDF backdrop
+// is rendered at the same pixel bounds instead of upscaling the grid raster.
+func SharpPreview(ctx context.Context, p *document.Page, w, h int) (image.Image, error) {
+	return thumbnail(ctx, p, w, h, true)
+}
+
+func thumbnail(ctx context.Context, p *document.Page, w, h int, sharp bool) (image.Image, error) {
 	thumbs.Lock()
 	defer thumbs.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if thumbs.idle == nil {
 		thumbs.idle = time.AfterFunc(releaseAfter, releaseIdle)
 	} else {
@@ -60,8 +75,20 @@ func Thumbnail(p *document.Page, w, h int) (image.Image, error) {
 		thumbs.win, thumbs.size = win, size
 	}
 	p = p.Cropped(36) // an unlimited page shows just what's drawn on it
+	var raster *image.RGBA
 	if b := p.Background; b.Type == "pdf" && b.PDFPath != "" {
-		canvas.RenderPDFNow(b.PDFPath, b.PDFPage, 54)
+		if sharp {
+			var err error
+			raster, err = pdf.RenderPreview(ctx, b.PDFPath, b.PDFPage, w, h)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			canvas.RenderPDFNow(b.PDFPath, b.PDFPage, 54)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	s := min(float32(w)/p.Width, float32(h)/p.Height)
 	var ops op.Ops
@@ -69,7 +96,11 @@ func Thumbnail(p *document.Page, w, h int) (image.Image, error) {
 	if thumbs.shaper == nil {
 		thumbs.shaper = canvas.NewShaper()
 	}
-	canvas.DrawPageLOD(&ops, p, nil, thumbs.shaper, 0.8/s) // detail down to ~1 px
+	if sharp {
+		canvas.DrawPagePreviewLOD(&ops, p, thumbs.shaper, 0.45/s, raster)
+	} else {
+		canvas.DrawPageLOD(&ops, p, nil, thumbs.shaper, 0.8/s) // detail down to ~1 px
+	}
 	t.Pop()
 	if err := thumbs.win.Frame(&ops); err != nil {
 		return nil, err
@@ -79,7 +110,7 @@ func Thumbnail(p *document.Page, w, h int) (image.Image, error) {
 		return nil, err
 	}
 	// Crop to the page itself.
-	pw, ph := int(p.Width*s+0.5), int(p.Height*s+0.5)
+	pw, ph := max(1, min(w, int(p.Width*s+0.5))), max(1, min(h, int(p.Height*s+0.5)))
 	out := image.NewRGBA(image.Rect(0, 0, pw, ph))
 	draw.Draw(out, out.Bounds(), img, image.Point{}, draw.Src)
 	return out, nil

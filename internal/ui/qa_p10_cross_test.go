@@ -113,7 +113,7 @@ func TestP10QAPublicFlowSettingsDockRecallResume(t *testing.T) {
 	a.openSettings()
 	frame()
 	tapLabel("About")
-	tapLabel("Writing & S Pen")
+	tapLabel("Writing & stylus")
 	tapLabel("PenDock")
 	if !a.cfg.PenDock || !settings.Load().PenDock {
 		t.Fatal("settings toggle did not persist")
@@ -195,7 +195,7 @@ func TestP10QAPublicFlowSettingsDockRecallResume(t *testing.T) {
 }
 
 func TestP10QAEverySettingsCategoryViaPointer(t *testing.T) {
-	sections := []string{"Writing & S Pen", "Reading", "Appearance", "Library", "Notebooks", "Your data", "Profile", "About"}
+	sections := []string{"Writing & stylus", "Reading", "Appearance", "Library", "Notebooks", "Your data", "Profile", "App & help", "About"}
 	for _, tc := range []struct {
 		name string
 		home bool
@@ -205,7 +205,11 @@ func TestP10QAEverySettingsCategoryViaPointer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, r, frame := tabletSettingsFrame(t, image.Pt(2400, 1440), tc.home)
 			s := &a.settingsUI
-			for i, label := range sections {
+			visible := append([]string(nil), sections...)
+			if len(a.diagnosticRows(nil)) != 0 {
+				visible = append(visible, "Diagnostics")
+			}
+			for i, label := range visible {
 				b := settingsSemanticBounds(r, label)
 				if b.Empty() {
 					t.Fatalf("category %q missing from visual rail", label)
@@ -216,8 +220,12 @@ func TestP10QAEverySettingsCategoryViaPointer(t *testing.T) {
 					frame()
 				}
 				frame()
-				if s.section != i || len(s.measure.groups) != 1 {
-					t.Fatalf("%q did not isolate one section: selected=%d groups=%v", label, s.section, s.measure.groups)
+				groups := 1
+				if label == "Writing & stylus" {
+					groups = 2 // S Pen controls and general writing controls.
+				}
+				if s.section != i || len(s.measure.groups) != groups {
+					t.Fatalf("%q did not isolate its section: selected=%d groups=%v", label, s.section, s.measure.groups)
 				}
 			}
 		})

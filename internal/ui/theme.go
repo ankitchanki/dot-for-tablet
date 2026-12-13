@@ -219,7 +219,7 @@ var (
 	gUndo      = iconGlyph(icons.ContentUndo)
 	gRedo      = iconGlyph(icons.ContentRedo)
 	gMenu      = iconGlyph(icons.NavigationMenu)
-	gPages     = iconGlyph(icons.ActionViewAgenda)
+	gPages     = gPageOutline
 	gSetup     = iconGlyph(icons.ActionDescription)
 	gAdd       = iconGlyph(icons.ContentAdd)
 	gDelete    = iconGlyph(icons.ActionDelete)
@@ -257,9 +257,15 @@ func (a *App) iconBtn(gtx C, c *widget.Clickable, g glyph, active bool, tip stri
 // PenDock overlays the PDF. Keep feedback instantaneous there rather than
 // scheduling extra frames to ease hover, press and selection.
 func (a *App) iconBtnFeedback(gtx C, c *widget.Clickable, g glyph, active bool, tip string, animated bool) D {
+	return a.iconBtnFeedbackWithTip(gtx, c, g, active, tip, animated, true)
+}
+
+// Edge-mounted controls keep their semantic label but draw hover text in
+// pane coordinates rather than the narrow local button bounds.
+func (a *App) iconBtnFeedbackWithTip(gtx C, c *widget.Clickable, g glyph, active bool, tip string, animated, drawTip bool) D {
 	sz := gtx.Dp(36)
 	return c.Layout(gtx, func(gtx C) D {
-		if !animated && tip != "" {
+		if (!animated || !drawTip) && tip != "" {
 			semantic.Button.Add(gtx.Ops)
 			semantic.DescriptionOp(tip).Add(gtx.Ops)
 			semantic.SelectedOp(active).Add(gtx.Ops)
@@ -290,7 +296,7 @@ func (a *App) iconBtnFeedback(gtx C, c *widget.Clickable, g glyph, active bool, 
 		t := op.Offset(image.Pt(off, off)).Push(gtx.Ops)
 		g(gtx, isz, col)
 		t.Pop()
-		if tip != "" && c.Hovered() {
+		if drawTip && tip != "" && c.Hovered() {
 			a.tooltip(gtx, tip, image.Pt(sz/2, sz+gtx.Dp(6)))
 		}
 		return D{Size: rect.Max}

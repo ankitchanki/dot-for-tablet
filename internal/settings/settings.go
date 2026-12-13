@@ -22,8 +22,20 @@ type TabletLayout struct {
 	Locked     bool   `json:",omitempty"`
 }
 
+// TestReminder stores only the user-entered title and local scheduling instant.
+type TestReminder struct {
+	Title  string
+	UnixAt int64
+}
+
 type Settings struct {
+	StudyBreakMinutes int            `json:",omitempty"`
+	TestReminders     []TestReminder `json:",omitempty"`
+
 	TabletLayout TabletLayout `json:",omitzero"`
+	// Reader export shortcuts retain both stars and the most recent filter.
+	ReaderExportStars     uint8 `json:",omitempty"`
+	ReaderExportFavorites bool  `json:",omitempty"`
 
 	PenColor         [4]uint8
 	PenWidth         float32
@@ -35,17 +47,18 @@ type Settings struct {
 	HighlighterColor [4]uint8
 	HighlighterWidth float32
 	// HighlightSnap straightens highlights and fits them to the words.
-	HighlightSnap bool
-	EraserRadius  float32
-	EraserMode    int
-	ShapeKind     int
-	TextSize      float32
-	TextFont      string
-	TextBold      bool
-	TextItalic    bool
-	LineStyle     string
-	FillColor     [4]uint8
-	ShowPages     bool
+	HighlightSnap        bool
+	EraserRadius         float32
+	EraserMode           int
+	TabletEraseAllLayers bool `json:",omitempty"`
+	ShapeKind            int
+	TextSize             float32
+	TextFont             string
+	TextBold             bool
+	TextItalic           bool
+	LineStyle            string
+	FillColor            [4]uint8
+	ShowPages            bool
 	// Sketch draws new shapes with a hand-drawn look.
 	Sketch       bool
 	ShapeCorner  float32 // corner roundness for new shapes, 0–1
@@ -64,7 +77,8 @@ type Settings struct {
 	// NoFocusHint: no reminder of focus mode when a notebook opens.
 	NoFocusHint bool `json:",omitempty"`
 	// SortByName lists Home's notebooks A–Z, not newest first.
-	SortByName bool `json:",omitempty"`
+	SortByName       bool   `json:",omitempty"`
+	LibraryDateOrder string `json:",omitempty"` // Last-modified grouping: month or date.
 	// AutosaveSecs is how often an open notebook is saved; 0 is the default.
 	AutosaveSecs int `json:",omitempty"`
 	// Theme is the app's look: "dark" (the default) or "light".
@@ -81,6 +95,8 @@ type Settings struct {
 	NoFileLabels bool `json:",omitempty"`
 	// OpenLast starts in the last notebook, not on Home.
 	OpenLast bool `json:",omitempty"`
+	// TabletSessionSummary opts in to a local previous-session summary.
+	TabletSessionSummary bool `json:",omitempty"`
 	// NoTrashAsk moves notebooks to the Trash without asking.
 	NoTrashAsk bool `json:",omitempty"`
 	// PenCrosshair: the pen and highlighter show the system's crosshair
@@ -88,15 +104,20 @@ type Settings struct {
 	PenCrosshair bool `json:",omitempty"`
 	// KeepButtons keeps the buttons in a notebook's corners in view.
 	KeepButtons bool `json:",omitempty"`
+	// Optional tablet hover shortcuts for OS-delivered stylus buttons.
+	// Empty strings keep the normal write and hold-to-erase actions.
+	StylusSingleTap string `json:",omitempty"`
+	StylusDoubleTap string `json:",omitempty"`
 	// PenDock is opt-in. Only the tablet UI offers or reads this setting.
-	PenDock           bool       `json:",omitempty"`
-	PenDockFollow     bool       `json:",omitempty"`
-	PenDockCirclet    bool       `json:",omitempty"`
-	LivePenPreview    bool       `json:",omitempty"`
-	PenDockEdge       string     `json:",omitempty"`
-	PenDockY          float32    `json:",omitempty"`
-	PenDockColorPins  [][4]uint8 `json:",omitempty"` // RGB pins displayed before recent colors.
-	HighlightHoldMode int        `json:",omitempty"`
+	PenDock            bool                `json:",omitempty"`
+	PenDockWritingTray bool                `json:",omitempty"`
+	PenDockFollow      bool                `json:",omitempty"`
+	LivePenPreview     bool                `json:",omitempty"`
+	PenDockEdge        string              `json:",omitempty"`
+	PenDockY           float32             `json:",omitempty"`
+	PenDockColorPins   [][4]uint8          `json:",omitempty"` // RGB pins displayed before recent colors.
+	PenDockPenProfiles []PenDockPenProfile `json:",omitempty"`
+	HighlightHoldMode  int                 `json:",omitempty"`
 	// TourDone is set once the first-run tour is finished or skipped.
 	TourDone bool
 	// HomeTourDone: the same for Home's tour (where notebooks are kept).
@@ -116,6 +137,14 @@ type Settings struct {
 	Keys map[string]string `json:",omitempty"`
 }
 
+// PenDockPenProfile remembers the writing choices of one nib.
+type PenDockPenProfile struct {
+	Style      int
+	Width      float32
+	Color      [4]uint8
+	HoldToSnap bool
+}
+
 // PenFav is a saved pen: which tool, its type, colour and thickness.
 type PenFav struct {
 	Highlighter bool
@@ -126,9 +155,10 @@ type PenFav struct {
 
 // PageTemplate is the page new notebooks start with. Zero means A4 lined white.
 type PageTemplate struct {
-	W, H  float32
-	Style string
-	Color [4]uint8
+	W, H     float32
+	Style    string
+	Color    [4]uint8
+	GridStep float32 `json:",omitempty"`
 	// Image backgrounds: the picture and how much it is softened.
 	ImagePath string
 	Soften    float32

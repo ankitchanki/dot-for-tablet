@@ -37,16 +37,19 @@ type PDFMargin struct {
 
 // Mark is private local metadata, not part of the exported notebook.
 type Mark struct {
-	Pinned     bool      `json:",omitempty"`
-	Tags       []string  `json:",omitempty"`
-	View       PDFView   `json:",omitzero"`
-	Margin     PDFMargin `json:",omitzero"`
-	StudyMoves []string  `json:",omitempty"`
+	Folder      FolderStyle `json:",omitzero"`
+	FolderMoves []string    `json:",omitempty"`
+	Pinned      bool        `json:",omitempty"`
+	Tags        []string    `json:",omitempty"`
+	View        PDFView     `json:",omitzero"`
+	Margin      PDFMargin   `json:",omitzero"`
+	StudyMoves  []string    `json:",omitempty"`
+	SourceKind  string      `json:",omitempty"`
 }
 
 func (m Mark) empty() bool {
 	return !m.Pinned && len(m.Tags) == 0 && m.View == (PDFView{}) &&
-		m.Margin == (PDFMargin{}) && len(m.StudyMoves) == 0
+		m.Margin == (PDFMargin{}) && len(m.StudyMoves) == 0 && m.SourceKind == "" && m.Folder == (FolderStyle{}) && len(m.FolderMoves) == 0
 }
 
 // Has reports whether the notebook has tag (in any case).
@@ -210,6 +213,19 @@ func RemoveTag(path, tag string) error {
 	})
 }
 
+// SetSourceKind labels a converted original without making its copy editable on disk.
+func SetSourceKind(path, kind string) error {
+	if kind != "MD" && kind != "TXT" && kind != "EPUB" && kind != "DOCX" {
+		return nil
+	}
+	path = filepath.Clean(path)
+	return change(func(m map[string]Mark) {
+		k := m[path]
+		k.SourceKind = kind
+		put(m, path, k)
+	})
+}
+
 // Rename keeps a notebook's mark when its file gets a new path.
 func Rename(old, path string) error {
 	old, path = filepath.Clean(old), filepath.Clean(path)
@@ -222,6 +238,7 @@ func Rename(old, path string) error {
 		// reading state and user marks follow the renamed file.
 		dst.Pinned, dst.Tags, dst.View, dst.Margin = src.Pinned, src.Tags, src.View, src.Margin
 		src.Pinned, src.Tags, src.View, src.Margin = false, nil, PDFView{}, PDFMargin{}
+		dst.SourceKind, src.SourceKind = src.SourceKind, ""
 		put(m, old, src)
 		put(m, path, dst)
 		addStudyMove(m, old, path)

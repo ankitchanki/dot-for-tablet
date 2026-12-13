@@ -129,6 +129,15 @@ func TestHomeLayout(t *testing.T) {
 				"file type": &h.fmtXopp, "notebooks": &h.navNotes, "templates": &h.navTemplates, "settings": &h.navSettings, "recent": &h.sortRecent, "a-z": &h.sortName,
 				"a notebook": &h.notes[0].click, "a subfolder": &h.folders[0].click,
 			}
+			if touchUI {
+				// The tablet uses one + menu. Its routed create/import and
+				// Settings actions have their own regression tests. Links and
+				// save-format controls now live in Settings; the avatar is static.
+				for _, k := range []string{"new", "pdf", "open", "folder", "keys", "github", "picture", "file type"} {
+					delete(want, k)
+				}
+				want["+ menu"] = &h.tabletActions.plus
+			}
 			sweep := func() {
 				for y := 4; y < sz.h && len(want) > 0; y += 9 {
 					for x := 6; x < sz.w; x += 14 {
@@ -251,19 +260,24 @@ func TestHoverLetsGo(t *testing.T) {
 		r.Frame(&ops)
 	}
 	frame()
+	control := &a.homeUI.folderBtn
 	c := a.homeRect("folder")
+	if touchUI {
+		control = &a.homeUI.tabletActions.plus
+		c = a.homeRect("new")
+	}
 	at := f32.Pt(float32(c.Min.X+c.Max.X)/2, float32(c.Min.Y+c.Max.Y)/2)
 	for _, gone := range []pointer.Kind{pointer.Cancel, pointer.Leave} {
 		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: at})
 		frame()
 		frame()
-		if !a.homeUI.folderBtn.Hovered() {
+		if !control.Hovered() {
 			t.Fatal("not hovered")
 		}
 		r.Queue(pointer.Event{Kind: gone, Source: pointer.Mouse, Position: f32.Pt(-1, -1)})
 		frame()
 		frame()
-		if a.homeUI.folderBtn.Hovered() {
+		if control.Hovered() {
 			t.Errorf("still hovered after %v", gone)
 		}
 	}

@@ -70,3 +70,31 @@ func readTabletResourceSample() (sample diagnostics.Resources, ok bool) {
 	})
 	return sample, ok && err == nil
 }
+
+// Called only when exporting a diagnostic report after a restart.
+func tabletPreviousExit() (reason string) {
+	defer func() {
+		if recover() != nil {
+			reason = ""
+		}
+	}()
+	_ = jni.Do(jni.JVMFor(app.JavaVM()), func(env jni.Env) error {
+		ctx := jni.Object(app.AppContext())
+		if ctx == 0 {
+			return nil
+		}
+		cls, err := jni.LoadClass(env, jni.ClassLoaderFor(env, ctx), "app.dot.TabletDiagnostics")
+		if err != nil {
+			return err
+		}
+		defer jni.DeleteLocalRef(env, jni.Object(cls))
+		m := jni.GetStaticMethodID(env, cls, "previousExit", "(Landroid/content/Context;)Ljava/lang/String;")
+		obj, err := jni.CallStaticObjectMethod(env, cls, m, jni.Value(ctx))
+		if err == nil && obj != 0 {
+			defer jni.DeleteLocalRef(env, obj)
+			reason = jni.GoString(env, jni.String(obj))
+		}
+		return err
+	})
+	return reason
+}

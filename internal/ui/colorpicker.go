@@ -11,6 +11,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -27,6 +28,7 @@ type colorPicker struct {
 
 	bright    widget.Float
 	hex       widget.Editor
+	applyHex  widget.Clickable
 	dragging  bool
 	wasBright bool
 
@@ -60,8 +62,16 @@ func (cp *colorPicker) Sync(c color.NRGBA) {
 func (cp *colorPicker) Color() color.NRGBA { return hsvToRGB(cp.h, cp.s, cp.v) }
 
 func (cp *colorPicker) Layout(gtx C, th *material.Theme, focused bool) D {
+	return cp.layout(gtx, th, focused, gtx.Dp(200), false)
+}
+
+func (cp *colorPicker) layoutWheel(gtx C, th *material.Theme, diameter int) D {
+	return cp.layout(gtx, th, false, diameter, true)
+}
+
+func (cp *colorPicker) layout(gtx C, th *material.Theme, focused bool, diameter int, vivid bool) D {
 	cp.Changed, cp.Committed = false, false
-	size := min(gtx.Constraints.Max.X, gtx.Dp(200))
+	size := min(gtx.Constraints.Max.X, diameter)
 	r := float32(size) / 2
 
 	// Wheel input.
@@ -76,6 +86,13 @@ func (cp *colorPicker) Layout(gtx C, th *material.Theme, focused bool) D {
 		}
 		switch e.Kind {
 		case pointer.Press, pointer.Drag:
+			// A dark pen should not make the dock's hue selector look
+			// disabled. Lift a near-black draft when a hue is first
+			// picked; the brightness slider can still take it to black.
+			if e.Kind == pointer.Press && vivid && cp.v < .18 {
+				cp.v = .72
+				cp.bright.Value = cp.v
+			}
 			cp.dragging = true
 			d := e.Position.Sub(f32.Pt(r, r))
 			cp.h = float32(math.Mod(math.Atan2(float64(d.Y), float64(d.X))/(2*math.Pi)+1, 1))
@@ -92,17 +109,21 @@ func (cp *colorPicker) Layout(gtx C, th *material.Theme, focused bool) D {
 		cp.Committed = true
 	}
 	cp.wasBright = cp.bright.Dragging()
+	applyHex := cp.applyHex.Clicked(gtx)
 	for {
 		ev, ok := cp.hex.Update(gtx)
 		if !ok {
 			break
 		}
 		if _, ok := ev.(widget.SubmitEvent); ok {
-			if c, ok := parseHex(cp.hex.Text()); ok {
-				cp.h, cp.s, cp.v = rgbToHSV(c)
-				cp.bright.Value = cp.v
-				cp.Changed, cp.Committed = true, true
-			}
+			applyHex = true
+		}
+	}
+	if applyHex {
+		if c, ok := parseHex(cp.hex.Text()); ok {
+			cp.h, cp.s, cp.v = rgbToHSV(c)
+			cp.bright.Value = cp.v
+			cp.Changed, cp.Committed = true, true
 		}
 	}
 	if !focused && !gtx.Source.Focused(&cp.hex) {
@@ -111,10 +132,15 @@ func (cp *colorPicker) Layout(gtx C, th *material.Theme, focused bool) D {
 		}
 	}
 
-	// Regenerate the wheel bitmap only when size or brightness changes.
-	if cp.imgSize != size || cp.imgV != cp.v {
-		cp.img = paint.NewImageOp(wheelImage(size, cp.v))
-		cp.imgSize, cp.imgV = size, cp.v
+	// Don't repaint every hue while dragging the brightness slider
+	// in the dock picker. The slider and selected swatch show the value.
+	wheelValue := cp.v
+	if vivid {
+		wheelValue = 1
+	}
+	if cp.imgSize != size || cp.imgV != wheelValue {
+		cp.img = paint.NewImageOp(wheelImage(size, wheelValue))
+		cp.imgSize, cp.imgV = size, wheelValue
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -172,7 +198,25 @@ func (cp *colorPicker) Layout(gtx C, th *material.Theme, focused bool) D {
 				}),
 				layout.Rigid(func(gtx C) D {
 					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
-						l := material.Caption(th, "Enter ↵ to apply")
+						if !hardwareShortcutUI() {
+							if vivid {
+								return D{}
+							} // the radial/dock picker already has an Apply control.
+							return material.ButtonLayout(th, &cp.applyHex).Layout(gtx, func(g C) D {
+								semantic.DescriptionOp("Apply hex color").Add(g.Ops)
+								return layout.Inset{Left: 5, Right: 5, Top: 7, Bottom: 7}.Layout(g, func(g C) D {
+									l := material.Body2(th, "Apply")
+									l.Color = cWhite
+									l.MaxLines = 1
+									return l.Layout(g)
+								})
+							})
+						}
+						hint := "Enter ↵ to apply"
+						if vivid {
+							hint = "Enter ↵ to preview"
+						}
+						l := material.Caption(th, hint)
 						l.Color = cMuted
 						return l.Layout(gtx)
 					})

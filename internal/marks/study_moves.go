@@ -3,6 +3,7 @@ package marks
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 const studyMoveLimit = 512
@@ -40,7 +41,20 @@ func StudyMoveCandidates(path string) []string {
 	seen := map[string]bool{path: true}
 	queue := []string{path}
 	for i := 0; i < len(queue) && len(queue) < maxCandidates; i++ {
-		for _, next := range all[queue[i]].StudyMoves {
+		current := queue[i]
+		hints := slices.Clone(all[current].StudyMoves)
+		for parent := filepath.Dir(current); parent != current; parent = filepath.Dir(parent) {
+			rel, err := filepath.Rel(parent, current)
+			if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				for _, move := range all[parent].FolderMoves {
+					hints = append(hints, filepath.Join(move, rel))
+				}
+			}
+			if filepath.Dir(parent) == parent {
+				break
+			}
+		}
+		for _, next := range hints {
 			if len(queue) == maxCandidates {
 				break
 			}

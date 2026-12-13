@@ -77,7 +77,7 @@ func TestTabletFeatureGuideWelcomeDismissReplayAndBack(t *testing.T) {
 		t.Fatal("Back did not return to the same Library")
 	}
 	tap("Settings")
-	tap("About")
+	tap("App & help")
 	tap("Open guide")
 	if !a.featureGuide.open || a.featureGuide.list.Position.First != 0 {
 		t.Fatal("Settings replay did not reopen the same guide at its start")

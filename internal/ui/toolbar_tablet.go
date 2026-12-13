@@ -180,7 +180,7 @@ func (a *App) tabletNotebookBars(gtx C) bool {
 	if !a.focus {
 		a.tourUI.menu = add(layout.SW, true, func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(a.menuPill), layout.Rigid(func(gtx C) D { return layout.Inset{Left: 8}.Layout(gtx, a.cornersPill) }))
+				layout.Rigid(a.menuPill), layout.Rigid(a.tabletTitleFallback(false)), layout.Rigid(func(gtx C) D { return layout.Inset{Left: 8}.Layout(gtx, a.cornersPill) }))
 		})
 		if p.AlwaysZoom || a.cfg.KeepButtons {
 			dir := layout.SE
@@ -243,6 +243,12 @@ func (a *App) tabletNotebookBars(gtx C) bool {
 	if !inner.Empty() {
 		a.tabletInnerPanels(gtx, inner, p.Edge)
 	}
+	a.pagesPopup.anchor = pagesButtonRect(gtx, a.tourUI.actions, false)
+	dock := a.penDockRailRect()
+	if !dock.Empty() {
+		dock = dock.Add(inner.Min)
+	}
+	a.tabletPagesPopup(gtx, dock)
 	a.selectionBar(gtx)
 	a.focusHintView(gtx)
 	return true
@@ -260,9 +266,6 @@ func (a *App) tabletInnerPanels(gtx C, r image.Rectangle, edge string) {
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Exact(r.Size())
 	if !a.focus && !a.showMenu {
-		if a.showPages {
-			at(gtx, layout.W, layout.Inset{}, a.pagesPanel)
-		}
 		if !a.showSetup && a.stickerUI.on {
 			at(gtx, layout.E, layout.Inset{}, a.stickerPanel)
 		}

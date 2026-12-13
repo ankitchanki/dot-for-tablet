@@ -34,9 +34,10 @@ type settingsState struct {
 	over        bool // the panel over a notebook
 	list        widget.List
 	sectionList widget.List
-	sections    [8]widget.Clickable
+	sections    [10]widget.Clickable
 	section     int
 	split       bool
+	hover       settingsHoverState
 
 	// Keep measured geometry, never recorded controls or input handlers.
 	measure settingsMeasure
@@ -56,12 +57,14 @@ type settingsState struct {
 	accents                                 []widget.Clickable
 	sizes, cards                            [3]widget.Clickable
 	startHome, startLast                    widget.Clickable
+	sessionSummary                          widget.Bool
 	eraseWhole, erasePrecise                widget.Clickable
 	penDot, penCross                        widget.Clickable
 	livePenPreview                          widget.Bool
 	livePenPreviewAvailable                 bool
 	art, labels, askTrash, keepButtons      widget.Bool
 	backup, verifyBackup, clearRecent       widget.Clickable
+	privateNote                             widget.Clickable
 	backing, verifyingBackup                bool      // a backup is being made
 	library                                 string    // "15 files, 120 MB. "
 	resetBy                                 time.Time // until then, a second click resets
@@ -90,8 +93,8 @@ type settingsMeasureKey struct {
 	metric                                unit.Metric
 	check, backup, verify, library, reset string
 	page                                  settings.PageTemplate
-	toolbarRows                           int
-	recent, penDock                       bool
+	toolbarRows, stylusRows               int
+	recent, penDock, hardwareHints        bool
 }
 
 // findGlow is how long a row found with the palette stays lit.
@@ -132,6 +135,7 @@ func (a *App) openSettings() {
 		s.over = true
 	}
 	s.resetBy, s.saved = time.Time{}, a.penPrefs()
+	s.hover = settingsHoverState{}
 	if touchUI {
 		// Position alone leaves the previous fling alive. A fresh visit
 		// (or a palette jump) must not inherit momentum from a closed page.
@@ -150,6 +154,13 @@ var uiSizes = interfaceSizes
 var tabletSkips = map[string]bool{"Notebook folder": true, "Keep buttons in view": true, "Pen pointer": true,
 	"Focus mode reminder": true, "Keyboard shortcuts": true, "Background drawing": true}
 
+func tabletSettingHidden(name string) bool {
+	if name == "Keyboard shortcuts" {
+		return !hardwareShortcutUI()
+	}
+	return tabletSkips[name]
+}
+
 func (a *App) settingsClicks(gtx C) {
 	s := &a.settingsUI
 	if touchUI && s.split {
@@ -163,10 +174,17 @@ func (a *App) settingsClicks(gtx C) {
 
 	keep := func() { settings.Save(a.collectSettings()) }
 	if touchUI {
+		if s.sessionSummary.Update(gtx) {
+			a.setTabletSessionSummary(s.sessionSummary.Value)
+			keep()
+		} else {
+			s.sessionSummary.Value = a.cfg.TabletSessionSummary
+		}
 		if a.featureGuide.settingsOpen.Clicked(gtx) {
 			a.openTabletFeatureGuide()
 		}
 		a.penDockSettingsClicks(gtx)
+		a.tabletBarrelSettingsClicks(gtx)
 		a.diagnosticClicks(gtx)
 		a.toolbarSettingsClicks(gtx)
 	}
@@ -261,6 +279,11 @@ func (a *App) settingsClicks(gtx C) {
 		a.drainCloseDraft(gtx)
 		a.backUp()
 	}
+	if tabletPrivateNoteEnabled && s.privateNote.Clicked(gtx) {
+		if !openTabletPrivateNote() {
+			a.notify("Private note requires Android 11 or later.")
+		}
+	}
 	if s.verifyBackup.Clicked(gtx) {
 		a.verifyBackup()
 	}
@@ -297,7 +320,7 @@ func (a *App) settingsClicks(gtx C) {
 		keep()
 		a.notify("New notebooks: back to A4 lined white")
 	}
-	if s.picture.Clicked(gtx) {
+	if !tabletHomePenPreview && s.picture.Clicked(gtx) {
 		a.chooseAvatar()
 	}
 	if s.keys.Clicked(gtx) {
@@ -343,9 +366,11 @@ func (a *App) resetSettings() {
 	d.TourDone, d.HomeTourDone, d.TabletGuideSeen = old.TourDone, old.HomeTourDone, old.TabletGuideSeen
 	d.SearchIntroDone, d.NotesSeen = old.SearchIntroDone, old.NotesSeen
 	a.cfg = d
+	a.setTabletSessionSummary(false)
 	a.applySettings()
 	a.matchInk(a.doc.Pages[0])
 	a.homeUI.byName, motionOff = false, false
+	a.homeUI.dateGroups.mode, a.homeUI.dateGroups.filter, a.homeUI.dateGroups.groups = "", "", nil
 	accentName = ""
 	setUIScale(0)
 	applyTheme(false, a.th)
@@ -357,6 +382,12 @@ func (a *App) resetSettings() {
 // sortNotes orders Home's notebooks by name or by when they changed.
 func (a *App) sortNotes(byName bool) {
 	a.homeUI.byName, a.cfg.SortByName = byName, byName
+	if tabletHomePenPreview {
+		a.homeUI.dateGroups.mode, a.homeUI.dateGroups.filter, a.homeUI.dateGroups.groups = "", "", nil
+		a.homeUI.list.Position = layout.Position{}
+		a.saveLibraryDateOrder("")
+		return
+	}
 	settings.Save(a.collectSettings())
 }
 
@@ -488,11 +519,20 @@ func (a *App) settingsView(gtx C) D {
 		{"Sort by", "", pick(segment{&s.recent, "Recent", !a.homeUI.byName}, segment{&s.byName, "A–Z", a.homeUI.byName})},
 		{"File type labels", "PDF and Xournal++, on the notebooks.", on(&s.labels, "File type labels")},
 	}}
+	if touchUI {
+		home.rows[0].about = "Show Continue on Home, or reopen your last file."
+		home.rows = append(home.rows, setting{"Previous session summary",
+			"Show start, end and foreground notebook time on Continue. Stored only here.",
+			on(&s.sessionSummary, "Previous session summary")})
+	}
 	data := group{s.icons.save, "Your data", []setting{
 		{"Back up notebooks", s.library + "Saves the folder and PDF side notes in one verified ZIP.", button(&s.backup, gExport, backup)},
 		{"Verify backup", "Checks ZIP files without restoring or changing anything.", button(&s.verifyBackup, gDone, verify)},
 		{"Recent list", "In a notebook's menu. The notebooks stay.", recents},
 	}}
+	if tabletPrivateNoteAvailable() {
+		data.rows = append(data.rows, setting{"Private note", "Device-locked local text note, separate from notebooks. Not backed up.", button(&s.privateNote, iconGlyph(icons.ActionLock), "Open")})
+	}
 	writing := group{gPen, "Writing", []setting{
 		{"Pressure sensitivity", "How much pressing harder thickens the ink.", slider(&a.sensF, "Pressure sensitivity", sensLabel(a.cv.Ink.Sensitivity))},
 		{"Stabiliser", "Steadies shaky lines.", slider(&a.smoothF, "Stabiliser", fmt.Sprintf("%.0f%%", a.cv.Ink.Smoothing*100))},
@@ -519,40 +559,58 @@ func (a *App) settingsView(gtx C) D {
 		{"Reset settings", "Your notebooks, saved pens and shortcuts stay.", button(&s.reset, gUndo, reset)},
 	}}
 
-	if touchUI {
-		about.rows = append(about.rows, setting{"Feature guide", "Reading, writing and managing your files.", button(&a.featureGuide.settingsOpen, gHelp, "Open guide")})
-		about.rows = a.diagnosticRows(about.rows)
-		writing.rows = append(writing.rows, setting{"PenDock", "Replace the main toolbar with an optional writing dock.", a.penDockControls})
-		if s.livePenPreviewAvailable {
-			writing.rows = append(writing.rows, setting{"Live pen preview (experimental)", "Tries to reduce visible pen lag. Saved ink never uses prediction.", on(&s.livePenPreview, "Live pen preview (experimental)")})
-		}
-		writing.rows = a.penDockFollowRows(writing.rows)
-	}
 	toolbar := group{gSetup, "Toolbar layout", nil}
+	stylus := group{gPen, "S Pen & stylus", nil}
+	help := group{gHelp, "App & help", nil}
+	diagnostics := group{gSetup, "Diagnostics", nil}
 	if touchUI {
-		toolbar.rows = a.toolbarRows()
+		// Move hardware/pressure controls without duplicating the same
+		// widget in two groups, which would steal its pointer events.
+		stylus.rows = append(stylus.rows, writing.rows[0])
+		writing.rows = writing.rows[1:]
+		stylus.rows = append(stylus.rows, setting{"PenDock", "Replace the main toolbar with an optional writing dock.", a.penDockControls})
+		if s.livePenPreviewAvailable {
+			stylus.rows = append(stylus.rows, setting{"Live pen preview (experimental)", "Tries to reduce visible pen lag. Saved ink never uses prediction.", on(&s.livePenPreview, "Live pen preview (experimental)")})
+		}
+		stylus.rows = a.penDockFollowRows(stylus.rows)
+		stylus.rows = a.tabletBarrelSettingsRows(stylus.rows)
+		help.rows = append(help.rows, about.rows[:4]...)
+		help.rows = append(help.rows, about.rows[5], setting{"Feature guide", "Reading, writing and managing your files.", button(&a.featureGuide.settingsOpen, gHelp, "Open guide")})
+		about.rows = []setting{
+			{"dot for tablet", "Version " + update.Version, func(C) D { return D{} }},
+			about.rows[4],
+		}
+		diagnostics.rows = a.diagnosticRows(nil)
+		toolbar.rows = a.studyPlannerRows(a.toolbarRows())
 	}
 	// Wide tablet Settings uses a persistent navigation rail and lays out
-	// only the selected settings groups. Narrow panes still show one list.
-	sections := [...]settingsSection{
-		{"Writing & S Pen", gPen, []group{writing}},
+	// only the selected group. Narrow panes still show one list.
+	sections := []settingsSection{
+		{"Writing & stylus", gPen, []group{stylus, writing}},
 		{"Reading", gPDF, []group{toolbar}},
 		{"Appearance", s.icons.palette, []group{appearance}},
 		{"Library", gHome, []group{home}},
 		{"Notebooks", gSetup, []group{notebooks}},
 		{"Your data", s.icons.save, []group{data}},
-		{"Profile", gPerson, []group{you}},
+		{"App & help", gHelp, []group{help}},
 		{"About", gInfo, []group{about}},
 	}
+	if !tabletHomePenPreview {
+		sections = slices.Insert(sections, 6, settingsSection{"Profile", gPerson, []group{you}})
+	}
+	if len(diagnostics.rows) > 0 {
+		sections = append(sections, settingsSection{"Diagnostics", diagnostics.icon, []group{diagnostics}})
+	}
+
 	split := touchUI && gtx.Constraints.Max.X >= gtx.Dp(680) && gtx.Constraints.Max.X > gtx.Constraints.Max.Y
 	if touchUI && s.split != split {
 		s.list = widget.List{List: layout.List{Axis: layout.Vertical}}
 		s.split = split
 	}
 	if split && s.jump {
-		s.section = settingsSectionForRow(sections[:], s.find, s.section)
+		s.section = settingsSectionForRow(sections, s.find, s.section)
 	}
-	active := s.section
+	active := max(0, min(s.section, len(sections)-1))
 	// The list requests one or more groups as one child. Without culling, a
 	// swipe re-lays out every offscreen control, including all their labels.
 	viewport := gtx.Constraints.Max.Y
@@ -565,7 +623,7 @@ func (a *App) settingsView(gtx C) D {
 			for _, g := range groups {
 				if touchUI {
 					// Each group owns a fresh row slice and is used in just one column.
-					g.rows = slices.DeleteFunc(g.rows, func(r setting) bool { return tabletSkips[r.name] })
+					g.rows = slices.DeleteFunc(g.rows, func(r setting) bool { return tabletSettingHidden(r.name) })
 				}
 				// A tablet can hide the last control in a section. Never keep
 				// a dangling heading or measure an empty card for it.
@@ -597,7 +655,7 @@ func (a *App) settingsView(gtx C) D {
 		if touchUI {
 			key := settingsMeasureKey{width: w, section: active, metric: gtx.Metric,
 				check: check, backup: backup, verify: verify, library: s.library, reset: reset,
-				page: a.cfg.DefaultPage, toolbarRows: len(toolbar.rows), recent: len(a.cfg.Recent) > 0, penDock: a.cfg.PenDock}
+				page: a.cfg.DefaultPage, toolbarRows: len(toolbar.rows), stylusRows: len(stylus.rows), recent: len(a.cfg.Recent) > 0, penDock: a.cfg.PenDock, hardwareHints: hardwareShortcutUI()}
 			if s.measure.groups == nil || s.measure.key != key {
 				s.measure = settingsMeasure{key: key, groups: make(map[string]image.Point, 9), rows: make(map[settingsRowID]int, 40)}
 			}
@@ -625,12 +683,12 @@ func (a *App) settingsView(gtx C) D {
 			return column(sections[active].groups...)(gtx)
 		}
 		if w < gtx.Dp(860) {
-			return column(appearance, home, notebooks, writing, toolbar, notify, data, you, about)(gtx)
+			return column(appearance, home, notebooks, writing, stylus, toolbar, notify, data, you, help, about, diagnostics)(gtx)
 		}
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = 0, (w-gap)/2
 		left := column(appearance, home, notebooks, toolbar, you)(gtx)
 		defer offset(gtx, (w+gap)/2, 0).Pop()
-		right := column(writing, notify, data, about)(gtx)
+		right := column(writing, stylus, notify, data, help, about, diagnostics)(gtx)
 		return D{Size: image.Pt(w, max(left.Size.Y, right.Size.Y))}
 	}
 	if s.jump { // after this frame has measured where the row is
@@ -645,7 +703,7 @@ func (a *App) settingsView(gtx C) D {
 		}()
 	}
 	if split {
-		return a.splitSettings(gtx, sections[:], all)
+		return a.splitSettings(gtx, sections, all)
 	}
 	if s.over && !a.home { // the title stays, with the ✕
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -653,7 +711,7 @@ func (a *App) settingsView(gtx C) D {
 				gtx.Constraints.Min.Y = 0
 				return layout.Inset{Left: pagePad(gtx), Right: 16}.Layout(gtx, func(gtx C) D {
 					return a.pageTitle(gtx, "Settings", "Changes are saved as you make them", func(gtx C) D {
-						return a.iconBtn(gtx, &s.close, gClose, false, "Close  Esc")
+						return a.iconBtnFeedback(gtx, &s.close, gClose, false, "Close settings", !touchUI)
 					})
 				})
 			}),
@@ -727,14 +785,24 @@ func (a *App) settingsGroup(gtx C, g group, top, from, to int) D {
 				}
 				off := offset(gtx, 0, ry)
 				var d D
-				if found && glow {
+				tag := settingsHoverTag{row: id}
+				hit := touchUI && (to == 0 || y+ry <= to)
+				hover := hit && ss.hover.over(gtx, tag)
+				if found && glow || hover {
 					row := recordWidget(gtx, func(gtx C) D { return a.settingRow(gtx, r, w) })
-					rr := image.Rect(gtx.Dp(4), gtx.Dp(3), w-gtx.Dp(4), row.dims.Size.Y-gtx.Dp(3))
-					paint.FillShape(gtx.Ops, withAlpha(cAccent, 0x2c), clip.UniformRRect(rr, gtx.Dp(9)).Op(gtx.Ops))
+					if found && glow {
+						rr := image.Rect(gtx.Dp(4), gtx.Dp(3), w-gtx.Dp(4), row.dims.Size.Y-gtx.Dp(3))
+						paint.FillShape(gtx.Ops, withAlpha(cAccent, 0x2c), clip.UniformRRect(rr, gtx.Dp(9)).Op(gtx.Ops))
+					} else {
+						paintSettingsHover(gtx, row.dims.Size)
+					}
 					row.call.Add(gtx.Ops)
 					d = row.dims
 				} else {
 					d = a.settingRow(gtx, r, w)
+				}
+				if hit && (to == 0 || y+ry+d.Size.Y >= from) {
+					settingsHoverArea(gtx, tag, d.Size)
 				}
 				off.Pop()
 				if touchUI {
@@ -903,4 +971,9 @@ func (a *App) groupTitle(gtx C, s string) D {
 		l.Color, l.TextSize, l.Font.Weight = cMuted, unit.Sp(12.5), font.SemiBold
 		return l.Layout(gtx)
 	})
+}
+
+func (a *App) saveLibraryDateOrder(mode string) {
+	a.cfg.LibraryDateOrder = libraryDateMode(mode)
+	settings.Save(a.collectSettings())
 }

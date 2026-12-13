@@ -16,6 +16,23 @@ const (
 	RuleWidth   = 0.5
 )
 
+// A bounded custom spacing avoids pathological raster and export work.
+const (
+	MinGridStep = 10.0
+	MaxGridStep = 34.0
+)
+
+// ValidGridStep rejects invalid, infinite or out-of-range spacing in saved files.
+func ValidGridStep(v float32) bool { return v >= MinGridStep && v <= MaxGridStep }
+
+// EffectiveGridStep returns the default for old notebooks or invalid values.
+func (b Background) EffectiveGridStep() float32 {
+	if ValidGridStep(b.GridStep) {
+		return b.GridStep
+	}
+	return GridSpacing
+}
+
 type Ruling struct {
 	Lines     [][2]f32.Point
 	LineColor color.NRGBA
@@ -55,7 +72,18 @@ func (p *Page) RulingIn(view Rect) Ruling {
 		}
 		return start + float32(int((v-start)/step+0.999))*step
 	}
+	step := p.Background.EffectiveGridStep()
 	switch p.Background.Style {
+	case StyleStudyMargins:
+		mx, top := min(MarginX, w/5), min(RuleTop, h/5)
+		for _, x := range []float32{mx, w - mx} {
+			if x >= x0 && x <= x1 && y1 > max(y0, top) {
+				r.Margin = append(r.Margin, [2]f32.Point{{X: x, Y: max(y0, top)}, {X: x, Y: y1}})
+			}
+		}
+		if top >= y0 && top <= y1 && min(x1, w-mx) > max(x0, mx) {
+			r.Margin = append(r.Margin, [2]f32.Point{{X: max(x0, mx), Y: top}, {X: min(x1, w-mx), Y: top}})
+		}
 	case StyleRuled, StyleLined:
 		r.LineColor = blue
 		for y := first(RuleTop, RuleSpacing, y0); y < y1; y += RuleSpacing {
@@ -66,10 +94,10 @@ func (p *Page) RulingIn(view Rect) Ruling {
 		}
 	case StyleGraph:
 		r.LineColor = grey
-		for x := first(GridSpacing, GridSpacing, x0); x < x1; x += GridSpacing {
+		for x := first(step, step, x0); x < x1; x += step {
 			r.Lines = append(r.Lines, [2]f32.Point{{X: x, Y: y0}, {X: x, Y: y1}})
 		}
-		for y := first(GridSpacing, GridSpacing, y0); y < y1; y += GridSpacing {
+		for y := first(step, step, y0); y < y1; y += step {
 			r.Lines = append(r.Lines, [2]f32.Point{{X: x0, Y: y}, {X: x1, Y: y}})
 		}
 	case StyleDotted:
@@ -80,8 +108,8 @@ func (p *Page) RulingIn(view Rect) Ruling {
 			c := p.Background.Color
 			r.DotColor = color.NRGBA{mix(c.R), mix(c.G), mix(c.B), 0xff}
 		}
-		for y := first(GridSpacing, GridSpacing, y0); y < y1; y += GridSpacing {
-			for x := first(GridSpacing, GridSpacing, x0); x < x1; x += GridSpacing {
+		for y := first(step, step, y0); y < y1; y += step {
+			for x := first(step, step, x0); x < x1; x += step {
 				r.Dots = append(r.Dots, f32.Pt(x, y))
 			}
 		}

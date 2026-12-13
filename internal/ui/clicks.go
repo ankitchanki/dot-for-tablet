@@ -142,6 +142,10 @@ func (a *App) handleClicks(gtx C) {
 	}
 	if a.pagesBtn.Clicked(gtx) {
 		a.showPages = !a.showPages
+		if touchUI && a.showPages {
+			// Only one transient panel claims this corner at a time.
+			a.showMenu, a.showSetup, a.stickerUI.on = false, false, false
+		}
 	}
 	if a.setupBtn.Clicked(gtx) {
 		if touchUI && a.tabletReaderCompact(gtx) {
@@ -155,6 +159,7 @@ func (a *App) handleClicks(gtx C) {
 	}
 
 	// Menu.
+	a.readerMenuClicks(gtx)
 	actions := []func(){a.goHome, a.newNotebook, func() { a.newWindow("") }, a.doOpen, a.choosePDF, func() { a.doSave(false, false) }, func() { a.doSave(true, false) },
 		a.insertImageFile, a.insertPDFPages, a.insertImagePage, a.exportPDF, a.exportPNG, func() { a.showHelp = true }, a.replayTour,
 		a.openPalette}
@@ -481,7 +486,7 @@ func (a *App) handleClicks(gtx C) {
 	a.editShape(gtx)
 	if a.selCopy.Clicked(gtx) {
 		cv.Copy()
-		a.notify("Copied — paste with " + kb(kSC, "V").label())
+		a.notify(withHardwareHint("Copied", "Paste with "+kb(kSC, "V").label()))
 	}
 	if a.selCrop.Clicked(gtx) {
 		cv.StartCrop()
@@ -517,10 +522,10 @@ func (a *App) handleClicks(gtx C) {
 		cv.FitWidth()
 	}
 	if a.pagePrev.Clicked(gtx) {
-		cv.ScrollToPage(cv.Current() - 1)
+		cv.StepPage(-1, gtx.Now, motionOff)
 	}
 	if a.pageNext.Clicked(gtx) {
-		cv.ScrollToPage(cv.Current() + 1)
+		cv.StepPage(1, gtx.Now, motionOff)
 	}
 	if a.addPage.Clicked(gtx) {
 		a.insertPage(a.newPageLikeCurrent())
@@ -563,6 +568,9 @@ func (a *App) handleClicks(gtx C) {
 		if a.paperStyles[i].Clicked(gtx) {
 			a.setPaperStyle(document.Styles[i])
 		}
+	}
+	if a.pageNotesParent != nil && a.pageNotes.paperMargins.Clicked(gtx) {
+		a.setPaperStyle(document.StyleStudyMargins)
 	}
 	a.presetClicks(gtx)
 	for i := range a.paperSizes {
@@ -625,7 +633,7 @@ func (a *App) handleClicks(gtx C) {
 		p := a.doc.Pages[cv.Current()]
 		c := p.Background.Color
 		a.cfg.DefaultPage = settings.PageTemplate{W: p.Width, H: p.Height,
-			Style: string(p.Background.StyleOr(document.StylePlain)), Color: [4]uint8{c.R, c.G, c.B, c.A}}
+			Style: string(p.Background.StyleOr(document.StylePlain)), Color: [4]uint8{c.R, c.G, c.B, c.A}, GridStep: p.Background.GridStep}
 		if p.Background.Type == "pixmap" {
 			a.cfg.DefaultPage.ImagePath, a.cfg.DefaultPage.Soften = p.Background.ImagePath, p.Background.Soften
 		}

@@ -249,6 +249,9 @@ func (a *App) paletteAll() []paletteItem {
 		{kind: palSection, label: "Keyboard shortcuts", words: "keys hotkeys keybindings", icon: gKeyboard, key: keyLabel(actHelp),
 			run: func(a *App, gtx C) { a.openShortcuts() }},
 	}
+	if !hardwareShortcutUI() {
+		items = items[:len(items)-1]
+	}
 	for _, n := range a.paletteUI.notes {
 		where, g := "", gSetup
 		if rel, err := filepath.Rel(filepath.Clean(a.cfg.Dir()), filepath.Dir(n.path)); err == nil && rel != "." {
@@ -295,14 +298,26 @@ func (a *App) paletteAll() []paletteItem {
 			run: func(a *App, gtx C) { a.startPDFSticky(gtx) }})
 	}
 	for _, s := range paletteSettings {
-		if touchUI && tabletSkips[s.name] {
+		if tabletHomePenPreview && s.group == "Profile" {
+			continue
+		}
+		if touchUI && tabletSettingHidden(s.name) {
 			continue // a result must always lead to a visible row
 		}
 		label, row := s.label, s.name
 		if label == "" {
 			label = s.name
 		}
-		items = append(items, paletteItem{kind: palSetting, label: label, where: "Settings · " + s.group, words: s.words + " setting",
+		group := s.group
+		if touchUI {
+			if row == "Pressure sensitivity" {
+				group = "S Pen & stylus"
+			}
+			if group == "About" && row != "dot! on GitHub" {
+				group = "App & help"
+			}
+		}
+		items = append(items, paletteItem{kind: palSetting, label: label, where: "Settings · " + group, words: s.words + " setting",
 			icon: gSettings, run: func(a *App, gtx C) { a.showSetting(gtx, row) }})
 	}
 	return items

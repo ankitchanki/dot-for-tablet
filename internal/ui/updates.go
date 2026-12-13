@@ -169,7 +169,7 @@ func (a *App) getUpdate(rel update.Release) {
 				openExternal(rel.URL)
 				return
 			}
-			msg := "Dot for Tablet " + rel.Version + " is downloaded · confirm the install to update"
+			msg := "dot for tablet " + rel.Version + " is downloaded · confirm the install to update"
 			a.notify(msg)
 		}
 	})

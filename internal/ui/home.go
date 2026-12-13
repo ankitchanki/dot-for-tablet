@@ -28,15 +28,17 @@ import (
 
 // noteInfo is one notebook card on the Home page.
 type noteInfo struct {
-	path, name string
-	mod        time.Time
-	pages      int
-	pdf        bool
-	thumb      paint.ImageOp
-	thumbSize  image.Point
-	loaded     bool
-	failed     bool
-	click      widget.Clickable
+	path, name    string
+	mod           time.Time
+	pages         int
+	pdf           bool
+	thumb         paint.ImageOp
+	thumbSize     image.Point
+	loaded        bool
+	failed        bool
+	click         widget.Clickable
+	penPreviewTag bool
+	refTagFile    widget.Clickable
 
 	renameBtn, deleteBtn widget.Clickable
 	pinBtn, tagBtn       widget.Clickable
@@ -46,9 +48,16 @@ type noteInfo struct {
 }
 
 type homeState struct {
-	saving bool        // waiting for the active notebook before exposing the library
-	notes  []*noteInfo // the open folder's notebooks and PDFs
-	all    []*noteInfo // every one under the notebook folder (for search)
+	reference     tabletLibraryReference
+	fileKinds     libraryKindsUI
+	dateGroups    libraryDateGroups
+	contentSearch libraryContentSearch
+	tabletActions tabletHomeActions
+	folderTools   libraryFolderTools
+	penPreview    homePenPreview
+	saving        bool        // waiting for the active notebook before exposing the library
+	notes         []*noteInfo // the open folder's notebooks and PDFs
+	all           []*noteInfo // every one under the notebook folder (for search)
 	// dir is the folder being looked at ("" for the notebook folder
 	// itself); folders are the folders in it.
 	dir     string
@@ -191,7 +200,10 @@ func isEmpty(d *document.Document) bool {
 // scanNotes lists the notebooks in the save folder (and one level of
 // sub-folders), newest first, then fills in page counts and thumbnails
 // in the background.
-func (a *App) scanNotes() {
+func (a *App) scanNotes() { a.scanNotesMode(true) }
+
+// A reader switcher needs names, not thumbnail work competing with reading.
+func (a *App) scanNotesMode(previews bool) {
 	h := &a.homeUI
 	if h.cache == nil {
 		h.cache = map[string]*noteInfo{}
@@ -269,7 +281,7 @@ func (a *App) scanNotes() {
 				all = append(all, n)
 				if filepath.Dir(f.path) == open {
 					notes = append(notes, n)
-					if !n.loaded {
+					if previews && !n.loaded {
 						n.asked = true
 						todo = append(todo, n)
 					}
@@ -317,6 +329,9 @@ func (a *App) loadThumbs(gen int64, todo []*noteInfo) {
 }
 
 func (a *App) homeClicks(gtx C) {
+	if a.tabletLibraryReferenceClicks(gtx) || a.tabletHomeActionClicks(gtx) || a.libraryFolderClicks(gtx) || a.homeContentSearchClicks(gtx) || a.libraryDateFilterClicks(gtx) || a.homeKindFilterClicks(gtx) {
+		return
+	}
 	if touchUI && a.offerTabletFeatureGuide() {
 		if a.featureGuide.welcomeOpen.Clicked(gtx) {
 			a.openTabletFeatureGuide()
@@ -334,6 +349,8 @@ func (a *App) homeClicks(gtx C) {
 	}
 	if h.navNotes.Clicked(gtx) {
 		a.openFolder(a.cfg.Dir())
+		h.reference.format, h.reference.notebooks = "", h.reference.active
+		h.fileKinds.filter = libraryKindUnknown
 	}
 	if h.navTemplates.Clicked(gtx) {
 		a.leavePages()
@@ -361,17 +378,17 @@ func (a *App) homeClicks(gtx C) {
 			a.getUpdate(rel)
 		}
 	}
-	if h.avatarBtn.Clicked(gtx) {
+	if !tabletHomePenPreview && h.avatarBtn.Clicked(gtx) {
 		h.avatarMenu = !h.avatarMenu
 	}
 	if h.avatarAway.Clicked(gtx) {
 		h.avatarMenu = false
 	}
-	if h.avChange.Clicked(gtx) {
+	if !tabletHomePenPreview && h.avChange.Clicked(gtx) {
 		h.avatarMenu = false
 		a.chooseAvatar()
 	}
-	if h.avRemove.Clicked(gtx) {
+	if !tabletHomePenPreview && h.avRemove.Clicked(gtx) {
 		h.avatarMenu = false
 		removeAvatar()
 	}
@@ -394,6 +411,10 @@ func (a *App) homeClicks(gtx C) {
 	if touchUI && h.continueBtn.Clicked(gtx) && h.continuePath != "" {
 		if h.continuePath == a.path {
 			a.leaveHome()
+		} else if fi, err := os.Stat(h.continuePath); err != nil || !fi.Mode().IsRegular() {
+			a.notify("Couldn't continue: file no longer available")
+			h.continuePath = ""
+			a.scanNotes()
 		} else {
 			a.openAsync(h.continuePath, nil)
 		}
@@ -580,6 +601,7 @@ type folderInfo struct {
 	notes, subs int
 	mod         time.Time
 	click       widget.Clickable
+	settings    widget.Clickable
 }
 
 // isHomeFile reports whether Home lists the file: notebooks and PDFs.
@@ -601,7 +623,7 @@ func skipFolder(name string) bool { return strings.HasPrefix(name, ".") }
 func (a *App) homeDir() string {
 	root := filepath.Clean(a.cfg.Dir())
 	d := a.homeUI.dir
-	if d == "" || !strings.HasPrefix(filepath.Clean(d), root) {
+	if d == "" || !libraryUnder(root, filepath.Clean(d)) {
 		return root
 	}
 	return filepath.Clean(d)
@@ -614,6 +636,9 @@ func (a *App) openFolder(path string) {
 		path = ""
 	}
 	h.dir = path
+	h.reference.folderBrowse = false
+	h.folderTools.filter = 0
+	h.dateGroups.filter, h.dateGroups.groups = "", nil
 	h.search.SetText("")
 	h.list.Position = layout.Position{}
 	a.leavePages()
@@ -698,6 +723,12 @@ func (a *App) dropHome() {
 	h.gen.Add(1) // previews still loading are dropped too
 	h.notes, h.all, h.folders, h.cache, h.sig = nil, nil, nil, nil, 0
 	h.renaming, h.confirmDelete, h.avatarMenu = nil, nil, false
+	h.tabletActions.menu = false
+	h.dateGroups.groups = nil
+	if h.fileKinds.cancel != nil {
+		h.fileKinds.cancel()
+	}
+	a.closeLibraryContentSearch()
 	h.tagBtns, h.tagEdit, h.noteMenu = nil, tagEdit{}, noteMenu{}
 	thumbs.Lock()
 	thumbs.m = map[string]*thumbSlot{}

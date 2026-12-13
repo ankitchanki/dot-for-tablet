@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	wheelPenPatterns     = [...]string{"Freehand", "Hold to snap to shape"}
 	wheelPatterns        = [...]string{"Freehand", "Hold straight", "Text snap"}
 	wheelPatternGlyphs   = [...]glyph{iconGlyph(icons.EditorShowChart), iconGlyph(icons.ContentRemove), iconGlyph(icons.EditorFormatAlignLeft)}
 	wheelPenWidths       = [...]float32{.4, .6, .8, 1, 1.2, 1.4, 1.7, 2, 2.5, 3, 3.5, 4.5, 5, 6, 7, 8, 10, 12}
@@ -163,31 +164,51 @@ func (a *App) dockCenteredWidth(w *penDockWheel) float64 {
 }
 
 func (a *App) dockChoose(w *penDockWheel, layer, choice int, swatches *[96]dockWheelOption, colors int) {
-	if layer == 0 {
+	if !w.high && layer == 0 {
+		if choice < 0 || choice >= len(ink.StyleNames) {
+			return
+		}
+		changed := a.cv.PenStyle != ink.Style(choice)
+		a.dockSelectPen(ink.Style(choice))
+		w.picked = true
+		if changed {
+			w.tab = dockWheelNone
+			w.arcs[w.detailsLayer()] = dockArcInput{}
+			w.colorCount = 0
+		}
+		a.dockSaveWritingPreference("pendock.select.nib")
+		return
+	}
+	if layer == 0 && w.high || !w.high && layer == 1 {
+		if !w.high {
+			if !w.picked || choice < 0 || choice >= len(penDockSettings) {
+				return
+			}
+			choice = penDockSettings[choice]
+		}
 		if choice == dockWheelClose {
 			w.open = false
 			diagnosticPenDockEvent("pendock.wheel.close", false)
-		} else if w.tab == choice {
+			return
+		}
+		if w.tab == choice {
 			w.tab = dockWheelNone
-		} else {
-			w.tab = choice
-			diagnosticPenDockEvent([...]string{"pendock.module.nib", "pendock.module.width", "pendock.module.color", "pendock.module.presets"}[choice], false)
-			w.arcs[1] = dockArcInput{}
-			switch choice {
-			case dockWheelColor:
-				w.colorCount = 0
-			case dockWheelSize:
-				w.arcs[1].offset = a.dockCenteredWidth(w)
-			case dockWheelNib:
-				if w.high {
-					if a.cv.HighlightSnap {
-						w.arcs[1].offset = 2
-					} else if a.cv.SnapHoldEnabled() {
-						w.arcs[1].offset = 1
-					}
-				} else {
-					w.arcs[1].offset = float64(a.cv.PenStyle)
-				}
+			return
+		}
+		w.tab = choice
+		diagnosticPenDockEvent([...]string{"pendock.module.nib", "pendock.module.width", "pendock.module.color", "pendock.module.presets", "", "pendock.module.pattern"}[choice], false)
+		s := &w.arcs[w.detailsLayer()]
+		*s = dockArcInput{}
+		switch choice {
+		case dockWheelColor:
+			w.colorCount = 0
+		case dockWheelSize:
+			s.offset = a.dockCenteredWidth(w)
+		case dockWheelNib:
+			if a.cv.HighlightSnap {
+				s.offset = 2
+			} else if a.cv.SnapHoldEnabled() {
+				s.offset = 1
 			}
 		}
 		return
@@ -206,8 +227,11 @@ func (a *App) dockChoose(w *penDockWheel, layer, choice int, swatches *[96]dockW
 			if choice == 1 {
 				cv.HighlightHoldMode = 2
 			}
-		} else if !w.high && choice >= 0 && choice < len(ink.StyleNames) {
-			cv.PenStyle = ink.Style(choice)
+		}
+	case dockWheelPattern:
+		kind = "pendock.select.pattern"
+		if choice >= 0 && choice < len(wheelPenPatterns) {
+			cv.SnapShapes = choice == 1
 		}
 	case dockWheelSize:
 		kind = "pendock.select.width"
@@ -218,7 +242,7 @@ func (a *App) dockChoose(w *penDockWheel, layer, choice int, swatches *[96]dockW
 				step = -1
 			}
 			a.dockSetWidth(w, dockStepWidth(w.widths(), a.dockCurrentWidth(w), step))
-			w.arcs[1].offset = a.dockCenteredWidth(w)
+			w.arcs[w.detailsLayer()].offset = a.dockCenteredWidth(w)
 		default:
 			if choice >= 0 && choice < len(w.widths()) {
 				a.dockSetWidth(w, w.widths()[choice])
@@ -226,10 +250,14 @@ func (a *App) dockChoose(w *penDockWheel, layer, choice int, swatches *[96]dockW
 		}
 	case dockWheelColor:
 		kind = "pendock.select.color"
-		if choice == dockStarColor {
+		if choice == dockCustomColor {
+			w.picker = newColorPicker()
+			w.picker.Sync(a.dockCurrentColor(w))
+			return
+		} else if choice == dockStarColor {
 			kind = "pendock.pin.color"
 			a.dockToggleStar(w)
-			w.arcs[1].offset = 0
+			w.arcs[w.detailsLayer()].offset = 0
 			w.colorCount = 0
 		} else if choice >= 0 && choice < colors {
 			a.applyToolColor(swatches[choice].swatch, true)
@@ -240,7 +268,7 @@ func (a *App) dockChoose(w *penDockWheel, layer, choice int, swatches *[96]dockW
 			if i < 0 {
 				i = len(a.cfg.PenDockColorPins)
 			}
-			w.arcs[1].offset = float64(i)
+			w.arcs[w.detailsLayer()].offset = float64(i)
 			w.colorCount = 0
 		}
 	case dockWheelPresets:
@@ -257,13 +285,57 @@ func (a *App) dockChoose(w *penDockWheel, layer, choice int, swatches *[96]dockW
 			a.useFav(choice)
 			if w.high != (a.cv.Tool == canvas.Highlighter) {
 				w.open = false
+			} else if !w.high {
+				w.arcs[0].offset = float64(a.cv.PenStyle)
 			}
 		}
 	}
+	if !w.high {
+		a.dockRememberPen()
+	}
+	a.dockSaveWritingPreference(kind)
+}
+
+func (a *App) dockSaveWritingPreference(kind string) {
 	err := settings.Save(a.collectSettings())
 	diagnosticPenDockEvent(kind, err != nil)
 	if err != nil {
 		a.notify("Couldn't save writing preference.")
+	}
+}
+
+// Save one writing profile per nib without changing existing defaults. An
+// uncustomised nib inherits the currently configured width, color and snap.
+func (a *App) dockSelectPen(style ink.Style) {
+	if a.cv.PenStyle == style {
+		return
+	}
+	a.dockRememberPen()
+	a.cv.PenStyle = style
+	for _, p := range a.cfg.PenDockPenProfiles {
+		if p.Style == int(style) && p.Width >= .2 && p.Width <= 12 {
+			a.cv.PenWidth = p.Width
+			a.cv.PenColor = dockNRGBA(p.Color)
+			a.cv.SnapShapes = p.HoldToSnap
+			return
+		}
+	}
+}
+
+func (a *App) dockRememberPen() {
+	c := a.cv
+	p := settings.PenDockPenProfile{Style: int(c.PenStyle), Width: c.PenWidth, Color: dockColorKey(c.PenColor), HoldToSnap: c.SnapShapes}
+	profiles := slices.Clone(a.cfg.PenDockPenProfiles)
+	i := slices.IndexFunc(profiles, func(prev settings.PenDockPenProfile) bool { return prev.Style == p.Style })
+	if i >= 0 {
+		profiles[i] = p
+	} else {
+		profiles = append(profiles, p)
+	}
+	for _, other := range []*App{a, a.penDock.split.peer, a.pane, a.pageNotesParent} {
+		if other != nil {
+			other.cfg.PenDockPenProfiles = profiles
+		}
 	}
 }
 
@@ -330,6 +402,29 @@ func drawDockWritingGlyph(g C, size int, fg, inkColor color.NRGBA, style ink.Sty
 	}
 }
 
+func (a *App) dockPenType(w *penDockWheel, i int) dockWheelOption {
+	return dockWheelOption{label: ink.StyleNames[i], icon: dockTipGlyph(ink.Style(i), a.dockCurrentColor(w)), active: int(a.cv.PenStyle) == i}
+}
+
+func (a *App) dockPenSetting(w *penDockWheel, i int) dockWheelOption {
+	tab := penDockSettings[i]
+	o := dockWheelOption{active: w.tab == tab}
+	switch tab {
+	case dockWheelSize:
+		o.label, o.icon = "Nib size", dockWidthGlyph
+	case dockWheelPattern:
+		o.label, o.icon = "Stroke pattern", wheelPatternGlyphs[0]
+		if a.cv.SnapShapes {
+			o.icon = wheelPatternGlyphs[1]
+		}
+	case dockWheelColor:
+		o.label, o.icon, o.swatch = "Color", dockColorGlyph, a.dockCurrentColor(w)
+	case dockWheelPresets:
+		o.label, o.icon = "Saved writing presets", gStar
+	}
+	return o
+}
+
 func (a *App) dockPrimary(w *penDockWheel, i int) dockWheelOption {
 	nib := dockWheelOption{label: "Pen nib", icon: dockTipGlyph(a.cv.PenStyle, a.cv.PenColor)}
 	if w.high {
@@ -347,6 +442,9 @@ func (a *App) dockPrimary(w *penDockWheel, i int) dockWheelOption {
 }
 
 func (a *App) dockChoice(w *penDockWheel, i int, swatches *[96]dockWheelOption) dockWheelOption {
+	if i == dockCustomColor {
+		return dockWheelOption{label: "Pick a custom color", icon: gDropper}
+	}
 	if i == dockWidthDown {
 		return dockWheelOption{label: "Decrease width", icon: gMinus}
 	}
@@ -374,7 +472,8 @@ func (a *App) dockChoice(w *penDockWheel, i int, swatches *[96]dockWheelOption) 
 			}
 			return dockWheelOption{label: wheelPatterns[i], icon: wheelPatternGlyphs[i], active: i == mode}
 		}
-		return dockWheelOption{label: ink.StyleNames[i], icon: dockTipGlyph(ink.Style(i), a.cv.PenColor), active: int(a.cv.PenStyle) == i}
+	case dockWheelPattern:
+		return dockWheelOption{label: wheelPenPatterns[i], icon: wheelPatternGlyphs[i], active: a.cv.SnapShapes == (i == 1)}
 	case dockWheelSize:
 		v := w.widths()[i]
 		s := fmt.Sprintf("%g", v)

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"golang.org/x/exp/shiny/materialdesign/icons"
 )
 
 type splitTabsState struct {
@@ -206,6 +208,9 @@ func (a *App) splitTabsHeader(gtx C, head int, study bool) {
 	layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(g C) D {
 		action := func(btn *widget.Clickable, icon glyph, desc string, on bool) layout.Widget {
 			return func(g C) D {
+				if study {
+					return studyRowIcon(g, btn, icon, desc, on)
+				}
 				w := g.Dp(36)
 				defer clip.Rect{Max: image.Pt(w, w)}.Push(g.Ops).Pop()
 				semantic.DescriptionOp(desc).Add(g.Ops)
@@ -221,15 +226,18 @@ func (a *App) splitTabsHeader(gtx C, head int, study bool) {
 		children := []layout.FlexChild{
 			layout.Flexed(1, func(g C) D {
 				w, gap := g.Constraints.Max.X, g.Dp(4)
+				if study {
+					gap = 0
+				}
 				rightMax := max(0, min(g.Dp(210), (w-gap)/2))
 				// Measure the short tab first so the filename gets the spare
 				// space but the tabs still sit directly beside each other.
 				mask := g
 				mask.Constraints.Min = image.Point{}
 				mask.Constraints.Max.X = rightMax
-				d := recordWidget(mask, func(g C) D { return a.splitTab(g, &a.splitTabs.right, right, a.paneActive) })
+				d := recordWidget(mask, func(g C) D { return a.splitTab(g, &a.splitTabs.right, right, a.paneActive, study) })
 				mask.Constraints.Max.X = max(0, min(g.Dp(310), w-d.dims.Size.X-gap))
-				l := a.splitTab(mask, &a.splitTabs.left, left, !a.paneActive)
+				l := a.splitTab(mask, &a.splitTabs.left, left, !a.paneActive, study)
 				t := op.Offset(image.Pt(l.Size.X+gap, 0)).Push(g.Ops)
 				d.call.Add(g.Ops)
 				t.Pop()
@@ -245,13 +253,45 @@ func (a *App) splitTabsHeader(gtx C, head int, study bool) {
 				return D{Size: image.Pt(w, h)}
 			}),
 		}
-		if study && splitWide(g) {
+		if study {
 			s := &a.pageNotes
-			label := "Show writable PDF margin"
-			if s.margin.Enabled {
-				label = "Return to equal-width page notes"
+			reader := a.studyReaderTarget()
+			back := func(g C) D {
+				return a.tabletLibraryBack(g, &s.readerBack, iconGlyph(icons.NavigationArrowBack), false, true, func() {
+					a.pane.drainCloseDraft(g)
+					a.goHome()
+				})
 			}
-			children = append(children, layout.Rigid(action(&s.marginButton, gSplit, label, s.margin.Enabled)))
+			children = append([]layout.FlexChild{layout.Rigid(back)}, children...)
+			wide := splitWide(gtx)
+			children = append(children, layout.Rigid(action(&s.readerPages, gPages, "Pages", reader.showPages)),
+				layout.Rigid(action(&s.readerMore, iconGlyph(icons.NavigationMoreHoriz), "More reader actions", reader.showMenu)))
+			pageWidth := 0
+			if g.Constraints.Max.X >= g.Dp(365) {
+				pageWidth = g.Dp(61)
+				children = append(children, layout.Rigid(func(g C) D {
+					g.Constraints.Min.X, g.Constraints.Max.X = pageWidth, pageWidth
+					label := fmt.Sprintf("Page %d", s.page)
+					semantic.DescriptionOp(label).Add(g.Ops)
+					return layout.Center.Layout(g, func(g C) D { return a.text(g, label, cMuted, 12) })
+				}))
+			}
+			if wide {
+				label := "Show writable PDF margin"
+				if s.margin.Enabled {
+					label = "Return to equal-width page notes"
+				}
+				children = append(children, layout.Rigid(action(&s.marginButton, gSplit, label, s.margin.Enabled)))
+			}
+			// Measure from the fixed controls on the right: Pages, More,
+			// optional margin, paper, close. The popup uses window coordinates.
+			w, h, right := g.Dp(44), r.Dy(), r.Max.X-g.Dp(8)
+			after := 3
+			if wide {
+				after++
+			}
+			s.readerAnchor = image.Rect(right-(after+1)*w-pageWidth, 0, right-after*w-pageWidth, h)
+			s.readerMoreAnchor = s.readerAnchor.Add(image.Pt(w, 0))
 		}
 		children = append(children, layout.Rigid(action(first, firstIcon, firstLabel, on)),
 			layout.Rigid(action(second, gClose, secondLabel, false)))
@@ -259,7 +299,7 @@ func (a *App) splitTabsHeader(gtx C, head int, study bool) {
 	})
 }
 
-func (a *App) splitTab(gtx C, btn *widget.Clickable, title string, active bool) D {
+func (a *App) splitTab(gtx C, btn *widget.Clickable, title string, active, study bool) D {
 	if gtx.Constraints.Max.X <= 0 {
 		return D{}
 	}
@@ -287,7 +327,22 @@ func (a *App) splitTab(gtx C, btn *widget.Clickable, title string, active bool) 
 		semantic.ClassOp(semantic.Button).Add(g.Ops)
 		w := min(gtx.Constraints.Max.X, max(gtx.Dp(44), d.dims.Size.X+2*pad))
 		box := image.Rect(0, 0, w, h)
-		if active || btn.Pressed() {
+		if study {
+			corner := g.Dp(8)
+			bg, outline := cSurface2, cBorder
+			if active {
+				bg, outline = blend(cSurface2, cAccent, .18), blend(cBorder, cAccent, .5)
+			}
+			if btn.Pressed() {
+				bg = blend(bg, cAccent, .18)
+			}
+			tab := clip.RRect{Rect: box, NW: corner, NE: corner}
+			paint.FillShape(g.Ops, outline, tab.Op(g.Ops))
+			tab.Rect = image.Rect(1, 1, max(1, w-1), h)
+			if tab.Rect.Dx() > 0 {
+				paint.FillShape(g.Ops, bg, tab.Op(g.Ops))
+			}
+		} else if active || btn.Pressed() {
 			bg := cSurface2
 			if active {
 				bg = blend(cSurface2, cAccent, .16)
@@ -300,5 +355,28 @@ func (a *App) splitTab(gtx C, btn *widget.Clickable, title string, active bool) 
 		defer op.Offset(image.Pt((w-d.dims.Size.X)/2, (h-d.dims.Size.Y)/2)).Push(g.Ops).Pop()
 		d.call.Add(g.Ops)
 		return D{Size: box.Size()}
+	})
+}
+
+func studyRowIcon(gtx C, btn *widget.Clickable, icon glyph, label string, selected bool) D {
+	w := min(gtx.Dp(44), gtx.Constraints.Max.X)
+	h := min(gtx.Dp(44), gtx.Constraints.Max.Y)
+	if w <= 0 || h <= 0 {
+		return D{}
+	}
+	return btn.Layout(gtx, func(g C) D {
+		semantic.DescriptionOp(label).Add(g.Ops)
+		semantic.Button.Add(g.Ops)
+		semantic.SelectedOp(selected).Add(g.Ops)
+		r := image.Rect(0, 0, w, h)
+		ink := cMuted
+		if selected || btn.Hovered() || btn.Pressed() {
+			ink = cAccent
+			paint.FillShape(g.Ops, cSurface2, clip.UniformRRect(r.Inset(g.Dp(5)), g.Dp(7)).Op(g.Ops))
+		}
+		side := g.Dp(17)
+		defer op.Offset(r.Size().Sub(image.Pt(side, side)).Div(2)).Push(g.Ops).Pop()
+		icon(g, side, ink)
+		return D{Size: r.Size()}
 	})
 }

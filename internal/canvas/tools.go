@@ -109,7 +109,7 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 		// Off the paper there's nothing to draw on: drag moves the view
 		// (and dragging up past the last page adds one).
 		c.ClearSelection()
-		c.gesture, c.panLast = gPan, e.Position
+		c.beginPan(e)
 		return
 	}
 	c.gPage, c.gStart, c.gLast = page, pt, pt
@@ -155,6 +155,7 @@ func (c *Canvas) press(gtx layout.Context, e pointer.Event) {
 		c.pour(page, pt)
 	case Eraser:
 		c.gesture, c.erased = gErase, nil
+		c.eraseLayerOnly, c.eraseLayer = c.EraseActiveLayerOnly, page.SelectedLayer()
 		c.eraseAt(pt)
 	case Laser:
 		c.gesture = gLaser
@@ -296,6 +297,18 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 				c.OnStylusStroke(start.X/float32(c.view.X), e.Position.X/float32(c.view.X), gtx.Now)
 			}
 		}
+		if c.stylusStrokeReal && c.OnStylusWriting != nil && e.Kind == pointer.Release &&
+			e.Source != pointer.Touch && c.view.X > 0 && c.view.Y > 0 && c.zoom == nil {
+			box := c.live.Bounds()
+			lo, hi := c.toScreen(c.gPage, box.Min), c.toScreen(c.gPage, box.Max)
+			d := hi.Sub(lo)
+			if d.X*d.X+d.Y*d.Y >= 100 {
+				normalize := func(pt f32.Point) f32.Point {
+					return f32.Pt(pt.X/float32(c.view.X), pt.Y/float32(c.view.Y))
+				}
+				c.OnStylusWriting(document.Rect{Min: normalize(lo), Max: normalize(hi)}, normalize(e.Position), gtx.Now)
+			}
+		}
 		c.stylusStrokeReal = false
 	case gShape:
 		if d := c.gLast.Sub(c.gStart); d.X*d.X+d.Y*d.Y > 1 {
@@ -312,7 +325,7 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 		if len(c.erased) > 0 {
 			c.History.Push(c.Doc, c.erased) // already applied while dragging
 		}
-		c.erased = nil
+		c.erased, c.eraseLayer, c.eraseLayerOnly = nil, nil, false
 	case gLaser:
 		c.lasers[len(c.lasers)-1].end = c.now
 	case gLasso:
@@ -377,7 +390,7 @@ func (c *Canvas) checkHold(gtx layout.Context) {
 func (c *Canvas) eraseAt(pt f32.Point) {
 	page := c.gPage
 	for _, l := range page.Layers {
-		if l.Hidden {
+		if l.IsPaper() || l.Hidden || c.eraseLayerOnly && l != c.eraseLayer {
 			continue
 		}
 		for i := len(l.Items) - 1; i >= 0; i-- {

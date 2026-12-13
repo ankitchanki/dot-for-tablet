@@ -297,7 +297,14 @@ func (b binding) String() string {
 		s string
 	}{{key.ModCtrl, "Ctrl"}, {key.ModCommand, "Cmd"}, {key.ModAlt, "Alt"}, {key.ModShift, "Shift"}, {key.ModSuper, "Super"}} {
 		if m.Contain(x.m) {
-			p = append(p, x.s)
+			label := x.s
+			if touchUI && (x.m == key.ModSuper || x.m == key.ModCommand) {
+				if len(p) > 0 && p[len(p)-1] == "Meta" {
+					continue
+				}
+				label = "Meta"
+			}
+			p = append(p, label)
 		}
 	}
 	return strings.Join(append(p, string(b.Name)), " ")
@@ -426,9 +433,21 @@ func keyOf(id action) binding {
 	return keymap.m[id]
 }
 
+// Touch-only tablets show actions, not desktop keycaps. Real keyboard or
+// mouse attachment enables the hints; an IME or proximity pen cannot do so.
+func hardwareShortcutUI() bool {
+	return !touchUI || tabletKeyboardPresent() || tabletMousePresent()
+}
+func withHardwareHint(action, hint string) string {
+	if hardwareShortcutUI() && hint != "" {
+		return action + "  " + hint
+	}
+	return action
+}
+
 // keyLabel is the key for id as shown in menus and tooltips ("" if none).
 func keyLabel(id action) string {
-	if touchUI { // a tablet: no keyboard to press it on
+	if !hardwareShortcutUI() {
 		return ""
 	}
 	if b := keyOf(id); b.Name != "" {

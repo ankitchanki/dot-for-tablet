@@ -103,7 +103,7 @@ func TestTabletPDFPageNotesEntryReopenAndPages(t *testing.T) {
 		b := pageNoteRect(r, []image.Rectangle{a.lastDock, a.tourUI.actions, a.tourUI.zoom, a.tourUI.menu}, 40, 3)
 		at := b.Min.Add(b.Size().Div(2))
 		if a.pageNotesActive() {
-			at.Y += 48
+			at.Y += 44
 		}
 		return at
 	}
@@ -162,28 +162,35 @@ func TestTabletPDFPageNotesEntryReopenAndPages(t *testing.T) {
 	frame()
 	p1 := a.pane
 	first := p1.path
-	if a.pageNotes.page != 1 || p1.doc.Pages[0].Background.Style != document.StylePlain || len(p1.doc.Pages[0].TopLayer().Items) != 0 {
+	if a.pageNotes.page != 1 || p1.doc.Pages[0].Background.Style != document.StyleStudyMargins || len(p1.doc.Pages[0].Ruling().Margin) != 3 || len(p1.doc.Pages[0].TopLayer().Items) != 0 {
 		t.Fatal("expected blank native notes for page 1")
 	}
 	// The PDF alone has the eye. Its former position on the writing
 	// side must not leave a live, invisible toggle behind.
 	checkEye := func(writing *App, x int) {
 		t.Helper()
-		if writing.tourUI.menu.Dx() != 44 {
-			t.Fatalf("expected only the 44dp menu in writing, got %v", writing.tourUI.menu)
+		if !writing.tourUI.menu.Empty() {
+			t.Fatalf("duplicated corner chrome inside the notes pane: %v", writing.tourUI.menu)
 		}
 		tap(image.Pt(x+86, viewport.Y-32), pointer.Touch)
 		if writing.cfg.KeepButtons || a.cfg.KeepButtons {
 			t.Fatal("an invisible eye was active over paper")
 		}
 	}
+	tapControl := func(label string) {
+		t.Helper()
+		b := settingsSemanticBounds(&router, label)
+		if b.Empty() {
+			t.Fatalf("missing control %q", label)
+		}
+		tap(b.Min.Add(b.Size().Div(2)), pointer.Touch)
+	}
 	checkPDF := func() {
 		t.Helper()
-		for _, want := range []bool{true, false} {
-			eye := a.tourUI.menu
-			tap(eye.Min.Add(image.Pt(28, 48+eye.Dy()/2)), pointer.Touch)
-			if a.cfg.KeepButtons != want || a.pane.cfg.KeepButtons {
-				t.Fatalf("eye %v want %v actual left %v right %v", eye, want, a.cfg.KeepButtons, a.pane.cfg.KeepButtons)
+		for _, label := range []string{"Show the page, zoom and undo buttons", "Hide the buttons"} {
+			tapControl(label)
+			if want := label == "Show the page, zoom and undo buttons"; a.cfg.KeepButtons != want || a.pane.cfg.KeepButtons {
+				t.Fatalf("eye %q want %v actual left %v right %v", label, want, a.cfg.KeepButtons, a.pane.cfg.KeepButtons)
 			}
 		}
 	}
@@ -217,17 +224,51 @@ func TestTabletPDFPageNotesEntryReopenAndPages(t *testing.T) {
 	capture("page-notes-blank")
 	checkEye(p1, viewport.X/2)
 	checkPDF()
-	tap(image.Pt(viewport.X/2+32, viewport.Y-32), pointer.Touch)
+	tapTab("Page 1 notes")
+	for _, label := range []string{"Back to notebooks", "Pages", "More reader actions", "Show writable PDF margin"} {
+		if r := settingsSemanticBounds(&router, label); r.Empty() || r.Max.Y > 44 || r.Dx() < 44 {
+			t.Fatalf("shared compact row control %s: %v", label, r)
+		}
+	}
+	// A hover into either side moves navigation/zoom without changing the
+	// focused note or applying a magnification until the user taps.
+	hover := func(x, y int) {
+		router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, PointerID: 9,
+			Position: f32.Pt(float32(x), float32(y))})
+		frame()
+		frame()
+	}
+	z1, z2 := a.cv.Zoom, p1.cv.Zoom
+	hover(300, 250)
+	if !a.paneActive || a.studyReaderTarget() != a || a.tourUI.zoom.Empty() || !p1.tourUI.zoom.Empty() || a.cv.Zoom != z1 || p1.cv.Zoom != z2 {
+		t.Fatalf("PDF hover did not transfer only the controls: target=%v zoom=%v / %v", a.studyReaderTarget() == a, a.tourUI.zoom, p1.tourUI.zoom)
+	}
+	tapControl("Pages")
+	if !a.showPages || a.pagesPopup.panel.Empty() || a.pagesPopup.panel.Min.Y <= a.pageNotes.readerAnchor.Max.Y {
+		t.Fatalf("header Pages was not anchored on the PDF: %v / %v", a.pagesPopup.panel, a.pageNotes.readerAnchor)
+	}
+	tapControl("Pages")
+	hover(900, 250)
+	if !a.paneActive || a.studyReaderTarget() != p1 || !a.tourUI.zoom.Empty() || p1.tourUI.zoom.Empty() || a.cv.Zoom != z1 || p1.cv.Zoom != z2 {
+		t.Fatalf("notes hover active=%v target=%v rect=%v / %v zoom=%v / %v old=%v / %v pages=%v / %v hovered=%v/%v", a.paneActive, a.studyReaderTarget() == p1, a.tourUI.zoom, p1.tourUI.zoom, a.cv.Zoom, p1.cv.Zoom, z1, z2, a.showPages, p1.showPages, a.pageNotes.hovered, a.pageNotes.hoverRightSide)
+	}
+	tapControl("More reader actions")
 	if !p1.showMenu {
 		t.Fatal("writing menu missing")
 	}
-	tap(image.Pt(viewport.X/2+90, 666), pointer.Touch)
+	pdfDoc, notesDoc := a.doc, p1.doc
+	pdfZoom, notesZoom := a.cv.Zoom, p1.cv.Zoom
+	tapControl("Settings")
 	if !p1.settingsUI.over {
 		t.Fatal("writing menu did not open Settings")
 	}
 	tap(image.Pt(viewport.X-20, 100), pointer.Touch)
 	if p1.settingsUI.over {
 		t.Fatal("Settings did not close")
+	}
+	if a.home || p1.home || a.pane != p1 || !a.paneActive || a.doc != pdfDoc || p1.doc != notesDoc ||
+		a.cv.Zoom != pdfZoom || p1.cv.Zoom != notesZoom {
+		t.Fatal("closing in-place settings changed the study panes or their zoom")
 	}
 	// Pointer on the right writes via the existing text tool. Use the same
 	// mapped pointer source as the stylus tests and Gio's IME event route.
@@ -318,7 +359,7 @@ func TestTabletPDFPageNotesEntryReopenAndPages(t *testing.T) {
 	if !a.pageNotes.narrowWriting || !a.paneActive {
 		t.Fatal("narrow notes toggle failed")
 	}
-	tap(image.Pt(416, 24), pointer.Touch)
+	tapControl("Note paper and ruling")
 	if !a.pane.showSetup {
 		t.Fatal("paper setup button didn't open native setup")
 	}

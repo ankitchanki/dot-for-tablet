@@ -22,7 +22,8 @@ import (
 //   - Two fingers pinch to zoom around their middle and move the page; a
 //     second finger cancels the stroke the first one had begun.
 //   - A quick tap with two fingers undoes; with three, redoes.
-//   - A flick keeps the page scrolling, slowing down.
+//   - A navigation flick keeps the page scrolling, slowing down, with either
+//     a finger or a stylus in Hand mode.
 //   - The pen's eraser end erases, whatever the tool.
 
 const (
@@ -31,6 +32,7 @@ const (
 	tapSlop      = 12                     // …and moves less than this (dp)
 	flickMin     = 400                    // px/s: slower releases don't glide
 	flickTime    = 0.3                    // s: how far a flick glides, as time at its speed
+	flickIdle    = 80 * time.Millisecond  // stopped before lifting: no fling
 )
 
 type touchState struct {
@@ -55,10 +57,50 @@ type touchState struct {
 	erasing bool          // the pen's eraser end is down: the tool it replaced is in tool
 	tool    Tool          // the tool the eraser end replaced
 
-	// The finger moving the page, for a flick: its last position, time and speed.
+	panVelocity
+}
+
+type panVelocity struct {
 	panAt  f32.Point
 	panT   time.Duration
 	panVel f32.Point
+}
+
+func (v *panVelocity) reset(at f32.Point, now time.Duration) {
+	*v = panVelocity{panAt: at, panT: now}
+}
+
+func (v *panVelocity) sample(e pointer.Event) {
+	if e.Time <= v.panT {
+		return
+	}
+	dt := float32((e.Time - v.panT).Seconds())
+	next := e.Position.Sub(v.panAt).Mul(1 / dt)
+	v.panVel = v.panVel.Mul(0.4).Add(next.Mul(0.6))
+	v.panAt, v.panT = e.Position, e.Time
+}
+
+type stylusPan struct {
+	panVelocity
+	id     pointer.ID
+	active bool
+}
+
+func (p stylusPan) owns(e pointer.Event) bool {
+	return p.active && e.PenContact && !e.PenHover && p.id == e.PointerID
+}
+
+// beginPan is reached only after the canvas has chosen navigation instead
+// of ink, erase, or selection. A mouse drag still stops immediately.
+func (c *Canvas) beginPan(e pointer.Event) {
+	c.gesture, c.panLast = gPan, e.Position
+	if tabletScroll {
+		c.penPan = stylusPan{}
+		if e.PenContact && !e.PenHover {
+			c.penPan = stylusPan{id: e.PointerID, active: true}
+			c.penPan.reset(e.Position, e.Time)
+		}
+	}
 }
 
 func (c *Canvas) touchState() *touchState {
@@ -104,7 +146,7 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		if len(t.order) == 1 {
 			t.pinchMoved = false
 			t.tapStart, t.tapMost, t.tapMoved = e.Time, 1, 0
-			t.panAt, t.panT, t.panVel = e.Position, e.Time, f32.Point{}
+			t.reset(e.Position, e.Time)
 		}
 		t.tapMost = max(t.tapMost, len(t.order))
 		if len(t.order) >= 2 && !t.pinching {
@@ -125,11 +167,8 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 		t.touches[e.PointerID] = e.Position
 		t.tapMoved += hypot(e.Position.Sub(old)) / gtx.Metric.PxPerDp
 		if !t.pinching {
-			if c.gesture == gPan && e.Time > t.panT { // speed, smoothed, for a flick
-				dt := float32((e.Time - t.panT).Seconds())
-				v := e.Position.Sub(t.panAt).Mul(1 / dt)
-				t.panVel = t.panVel.Mul(0.4).Add(v.Mul(0.6))
-				t.panAt, t.panT = e.Position, e.Time
+			if c.gesture == gPan {
+				t.sample(e)
 			}
 			return false
 		}
@@ -159,22 +198,8 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 			return true
 		}
 		if !t.pinching {
-			if e.Kind == pointer.Release && c.gesture == gPan && len(t.order) == 0 &&
-				e.Time-t.panT < 80*time.Millisecond && t.flickFastEnough() {
-				// A flick: let go while moving, and the page glides on.
-				c.scrollTo(c.pan.Y - t.panVel.Y*flickTime)
-				if tabletScroll {
-					// The ordinary 70ms ease would launch a 300ms target at
-					// over 4x the measured speed. Decelerate from release speed
-					// instead, covering the same distance in 2*distance/speed.
-					// Very close to an edge the ordinary ease is already slower.
-					c.panTarget = c.clampPanY(c.panTarget, marginDp*gtx.Metric.PxPerDp, float32(c.view.Y))
-					if seconds := (c.pan.Y - c.panTarget) / t.panVel.Y; seconds > scrollDecay {
-						c.flickLeft = time.Duration(2 * float64(seconds) * float64(time.Second))
-					}
-				}
-				// This frame's animation pass precedes event handling.
-				gtx.Execute(op.InvalidateCmd{})
+			if e.Kind == pointer.Release && c.gesture == gPan && len(t.order) == 0 {
+				c.startPanFlick(gtx, t.panVelocity, e.Time)
 			}
 			return false
 		}
@@ -185,7 +210,7 @@ func (c *Canvas) touch(gtx layout.Context, e pointer.Event) bool {
 				c.gesture, c.panLast = gPan, t.touches[t.order[0]]
 				if tabletScroll {
 					// The remaining finger must not inherit pre-pinch speed.
-					t.panAt, t.panT, t.panVel = c.panLast, e.Time, f32.Point{}
+					t.reset(c.panLast, e.Time)
 				}
 			}
 		} else {
@@ -224,12 +249,45 @@ func (c *Canvas) flushPinch(gtx layout.Context) {
 	c.updateTransform(gtx)
 }
 
-func (t *touchState) flickFastEnough() bool {
-	if tabletScroll {
-		// Only the vertical axis has inertia.
-		return math.Abs(float64(t.panVel.Y)) > flickMin
+// startPanFlick applies the same release physics to finger and stylus
+// navigation. A zoomed PDF also permits a clearly horizontal fling; a
+// sideways wobble must not give vertical inertia to fitted pages.
+func (c *Canvas) startPanFlick(gtx layout.Context, v panVelocity, now time.Duration) {
+	if now < v.panT || now-v.panT >= flickIdle {
+		return
 	}
-	return hypot(t.panVel) > flickMin
+	vx, vy := v.panVel.X, v.panVel.Y
+	if tabletScroll {
+		margin := marginDp * gtx.Metric.PxPerDp
+		if c.reader != nil && c.contentW*c.scale > float32(c.view.X) &&
+			math.Abs(float64(vx)) > flickMin && math.Abs(float64(vx)) > 1.4*math.Abs(float64(vy)) {
+			target := c.clampPanX(c.pan.X-vx*flickTime, margin, float32(c.view.X))
+			if seconds := (c.pan.X - target) / vx; seconds > 0 {
+				c.scrollTo(c.pan.Y)
+				c.flickXTarget = target
+				c.flickXLeft = max(time.Nanosecond, time.Duration(2*float64(seconds)*float64(time.Second)))
+				gtx.Execute(op.InvalidateCmd{})
+			}
+			return
+		}
+		if math.Abs(float64(vy)) <= flickMin {
+			return
+		}
+		c.scrollTo(c.clampPanY(c.pan.Y-vy*flickTime, margin, float32(c.view.Y)))
+		// The ordinary 70 ms ease would launch a 300 ms target at
+		// over four times the measured speed. Decelerate from release
+		// speed instead. Very close to an edge the ordinary ease is slower.
+		if seconds := (c.pan.Y - c.panTarget) / vy; seconds > scrollDecay {
+			c.flickLeft = time.Duration(2 * float64(seconds) * float64(time.Second))
+		}
+	} else {
+		if hypot(v.panVel) <= flickMin {
+			return
+		}
+		c.scrollTo(c.pan.Y - vy*flickTime)
+	}
+	// This frame's animation pass precedes event handling.
+	gtx.Execute(op.InvalidateCmd{})
 }
 
 // pen notes what the pen is doing, for palm rejection, and swaps in the

@@ -3,12 +3,14 @@ package ui
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -68,7 +70,7 @@ func (a *App) folderClicks(gtx C) {
 // homeBrowse lays out the files, below the folders if there's no sidebar
 // wide enough for them.
 func (a *App) homeBrowse(gtx C, shown []*noteInfo, query string, rail bool) D {
-	if (!rail && !touchUI) || len(a.homeUI.folders) == 0 || touchUI && query != "" {
+	if (!rail && !touchUI) || len(a.homeUI.folders) == 0 && !tabletHomePenPreview || touchUI && query != "" {
 		return a.homeFiles(gtx, shown, query, 0)
 	}
 	above := 0
@@ -99,9 +101,9 @@ func (a *App) homeFiles(gtx C, shown []*noteInfo, query string, above int) D {
 	sel := &a.homeUI.sel
 	sel.grid = sel.grid[:0]
 	at := above // how far down the next row is
-	title := func(s string) layout.FlexChild {
+	title := func(id, s string) layout.FlexChild {
 		return layout.Rigid(func(gtx C) D {
-			d := a.groupTitle(gtx, s)
+			d := a.libraryDateGroupTitle(gtx, id, s)
 			at += d.Size.Y
 			return d
 		})
@@ -111,17 +113,26 @@ func (a *App) homeFiles(gtx C, shown []*noteInfo, query string, above int) D {
 		end := len(shown)
 		if pinned := a.homeUI.pinned; i < pinned {
 			end = min(pinned, len(shown))
-			rows = append(rows, title("Pinned"))
+			rows = append(rows, title("", "Pinned"))
 		} else if a.homeUI.byName {
 			if pinned > 0 {
-				rows = append(rows, title("Notebooks"))
+				rows = append(rows, title("", "Notebooks"))
 			}
+		} else if mode := a.homeUI.dateGroups.mode; tabletHomePenPreview && mode != "" {
+			id, label := modifiedLibraryGroup(shown[i].mod, now.Location(), mode)
+			for end = i + 1; end < len(shown); end++ {
+				key, _ := modifiedLibraryGroup(shown[end].mod, now.Location(), mode)
+				if key != id {
+					break
+				}
+			}
+			rows = append(rows, title(id, label))
 		} else {
 			when := noteGroup(shown[i].mod, now)
 			for end = i + 1; end < len(shown) && noteGroup(shown[end].mod, now) == when; {
 				end++
 			}
-			rows = append(rows, title(when))
+			rows = append(rows, title("", when))
 		}
 		for ; i < end; i += cols {
 			row := shown[i:min(i+cols, end)]
@@ -170,9 +181,9 @@ func (a *App) homeGridGeometry(gtx C) (cols, w, gap int) {
 
 func (a *App) tabletFolderGrid(gtx C) D {
 	w := gtx.Constraints.Max.X
-	y := a.groupTitle(gtx, "Folders").Size.Y
+	y := a.libraryFolderHeader(gtx).Size.Y
 	cols, card, gap := a.homeGridGeometry(gtx)
-	folders := a.homeUI.folders
+	folders := a.libraryFoldersShown()
 	for i := 0; i < len(folders); i += cols {
 		h := 0
 		for j, f := range folders[i:min(i+cols, len(folders))] {
@@ -285,7 +296,11 @@ func (a *App) homeFolders(gtx C) D {
 }
 
 func (a *App) folderRow(gtx C, f *folderInfo) D {
-	return f.click.Layout(gtx, func(gtx C) D {
+	style := marks.FolderStyle{}
+	if tabletHomePenPreview {
+		style = marks.Of(f.path).Folder
+	}
+	d := f.click.Layout(gtx, func(gtx C) D {
 		w := gtx.Constraints.Max.X
 		m := recordWidget(gtx, func(gtx C) D {
 			return layout.UniformInset(9).Layout(gtx, func(gtx C) D {
@@ -297,10 +312,24 @@ func (a *App) folderRow(gtx C, f *folderInfo) D {
 							sz = gtx.Dp(25)
 						}
 						r := image.Rectangle{Max: image.Pt(sz, sz)}
-						gradient(gtx, r, withAlpha(hueOrange, 0xd0), withAlpha(hueYellow, 0xd0), clip.UniformRRect(r, gtx.Dp(9)).Op(gtx.Ops))
+						first, last := hueOrange, hueYellow
+						if style.Color > 0 && style.Color < len(folderTone) {
+							first, last = folderTone[style.Color], folderTone[style.Color]
+						}
+						gradient(gtx, r, withAlpha(first, 0xd0), withAlpha(last, 0xd0), clip.UniformRRect(r, gtx.Dp(9)).Op(gtx.Ops))
 						isz := gtx.Dp(17)
 						t := offset(gtx, (sz-isz)/2, (sz-isz)/2)
-						gFolder(gtx, isz, cWhite)
+						icon := gFolder
+						if style.Icon >= 0 && style.Icon < len(libraryIcons) {
+							icon = libraryIcons[style.Icon].g
+						}
+						if style.Symbol != "" {
+							g := gtx
+							g.Constraints = layout.Constraints{Max: image.Pt(isz, isz)}
+							a.text(g, style.Symbol, cWhite, 11)
+						} else {
+							icon(gtx, isz, cWhite)
+						}
 						t.Pop()
 						return D{Size: r.Max}
 					}),
@@ -308,11 +337,28 @@ func (a *App) folderRow(gtx C, f *folderInfo) D {
 						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx C) D {
+									if tabletHomePenPreview {
+										gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-gtx.Dp(26))
+									}
 									l := material.Body2(a.th, f.name)
 									l.Font.Weight, l.Color, l.TextSize, l.MaxLines = font.SemiBold, cText, unit.Sp(14), 1
 									return l.Layout(gtx)
 								}),
-								layout.Rigid(func(gtx C) D { return a.text(gtx, folderMeta(f), cMuted, 12) }),
+								layout.Rigid(func(gtx C) D {
+									if tabletHomePenPreview {
+										gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-gtx.Dp(26))
+									}
+									label := folderMeta(f)
+									switch style.Kind {
+									case "book":
+										label = "Book · " + label
+									case "category":
+										label = "Category · " + label
+									}
+									l := material.Body2(a.th, label)
+									l.Color, l.TextSize, l.MaxLines = cMuted, unit.Sp(12), 1
+									return l.Layout(gtx)
+								}),
 							)
 						})
 					}),
@@ -338,6 +384,19 @@ func (a *App) folderRow(gtx C, f *folderInfo) D {
 		m.call.Add(gtx.Ops)
 		return D{Size: r.Max}
 	})
+	if tabletHomePenPreview && d.Size.X >= gtx.Dp(70) {
+		t := offset(gtx, d.Size.X-gtx.Dp(32), (d.Size.Y-gtx.Dp(25))/2)
+		g := gtx
+		g.Constraints = layout.Exact(image.Pt(gtx.Dp(25), gtx.Dp(25)))
+		semantic.DescriptionOp("Folder settings: " + f.name).Add(g.Ops)
+		a.iconBtn(g, &f.settings, gRename, false, "Folder settings")
+		t.Pop()
+	}
+	return d
+}
+
+var folderTone = []color.NRGBA{
+	{}, {R: 55, G: 111, B: 207, A: 255}, {R: 46, G: 140, B: 93, A: 255}, {R: 116, G: 81, B: 186, A: 255}, {R: 172, G: 67, B: 72, A: 255}, {R: 101, G: 107, B: 126, A: 255},
 }
 
 // folderMeta is "3 notebooks · 1 folder", or "Empty".

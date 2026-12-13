@@ -7,6 +7,8 @@ import (
 	"log"
 	"sync"
 
+	"dot/internal/document"
+
 	"gioui.org/app"
 	"git.wow.st/gmp/jni"
 )
@@ -33,11 +35,13 @@ func Java_app_dot_TabletBack_change(env *C.JNIEnv, cls C.jclass, token C.jint, p
 type windowBack struct {
 	view  uintptr
 	route backRoute
+	doc   *document.Document
+	path  string
 }
 
 func (b *windowBack) attach(e app.ViewEvent) {
 	v, _ := e.(app.AndroidViewEvent)
-	b.view, b.route = v.View, backSystem
+	b.view, b.route, b.doc, b.path = v.View, backSystem, nil, ""
 	captureTabletDebugDevice(v.View)
 	nativeBack.Lock()
 	nativeBack.reset()
@@ -55,16 +59,25 @@ func (b *windowBack) frame(a *App) {
 		nativeBack.commit, nativeBack.progress = false, 0
 	}
 	nativeBack.Unlock()
+	if readerBackOwnsDocument(b.route) && (b.doc != a.doc || b.path != a.path) {
+		a.readerBack.reset()
+		return
+	}
 	g.apply(a, b.route)
 }
 
 // Rebind only when the destination changes, never for each progress sample.
 func (b *windowBack) sync(a *App) {
 	route := a.backDestination()
-	if b.view == 0 || b.route == route {
+	if b.view == 0 || b.route == route && (!readerBackOwnsDocument(route) || b.doc == a.doc && b.path == a.path) {
 		return
 	}
 	b.route = route
+	if readerBackOwnsDocument(route) {
+		b.doc, b.path = a.doc, a.path
+	} else {
+		b.doc, b.path = nil, ""
+	}
 	nativeBack.Lock()
 	nativeBack.reset()
 	var id int32

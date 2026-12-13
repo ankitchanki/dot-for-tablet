@@ -32,19 +32,24 @@ type pageNoteButton struct {
 }
 
 type pdfPageNotesState struct {
-	source        string
-	icons         map[*document.Page]*pageNoteButton
-	fingerprints  map[string]pdfPageNoteFingerprint
-	frame         uint64
-	request       uint64
-	opening       bool
-	page          int
-	narrowWriting bool
-	paper, close  widget.Clickable
-	marginButton  widget.Clickable
-	marginPath    string
-	margin        marks.PDFMargin
-	marginDrag    pageMarginDrag
+	source                              string
+	icons                               map[*document.Page]*pageNoteButton
+	fingerprints                        map[string]pdfPageNoteFingerprint
+	frame                               uint64
+	request                             uint64
+	opening                             bool
+	page                                int
+	narrowWriting                       bool
+	paper, close                        widget.Clickable
+	marginButton                        widget.Clickable
+	paperMargins                        widget.Clickable
+	readerBack, readerPages, readerMore widget.Clickable
+	readerAnchor, readerMoreAnchor      image.Rectangle
+	hoverLeft, hoverRight               struct{ side bool }
+	hovered, hoverRightSide             bool
+	marginPath                          string
+	margin                              marks.PDFMargin
+	marginDrag                          pageMarginDrag
 }
 
 func (a *App) pageNotesActive() bool {
@@ -247,6 +252,8 @@ func (a *App) closePageNotes() bool {
 	}
 	if a.pageNotesActive() {
 		a.pane, a.paneActive = nil, false
+		s.hovered = false
+		a.showPages, a.showMenu = false, false
 	}
 	return true
 }
@@ -267,15 +274,40 @@ func (a *App) layoutPDFPageNotes(gtx C) {
 			return
 		}
 	}
+	wasRight := a.paneActive
 	a.updateSplitPaneFromTouches(gtx)
 	a.updateSplitTabs(gtx, wide, true)
+	if !wide || a.paneActive != wasRight {
+		s.hovered = false
+	}
+	s.updateReaderHover(gtx, wide && !a.cfg.TabletLayout.Locked && !a.showMenu && !q.showMenu && !a.showPages && !q.showPages && !a.settingsUI.over && !q.settingsUI.over, a)
+	reader := a.studyReaderTarget()
+	if s.readerPages.Clicked(gtx) {
+		reader.showPages = !reader.showPages
+		if reader.showPages {
+			reader.showMenu, reader.showSetup, reader.stickerUI.on = false, false, false
+		}
+	}
+	if s.readerMore.Clicked(gtx) {
+		reader.showPages = false
+		reader.showMenu = !reader.showMenu
+	}
 	if s.paper.Clicked(gtx) && a.selectSplitTab(gtx, true, wide, true) {
 		q.showMenu = false
 		q.showSetup = !q.showSetup
 	}
 	s.narrowWriting = a.paneActive
 	head := splitTabsHeight(gtx)
+	if head > 0 {
+		head = gtx.Dp(44)
+	}
+	s.readerAnchor, s.readerMoreAnchor = image.Rectangle{}, image.Rectangle{}
 	a.splitTabsHeader(gtx, head, true)
+	if !a.pageNotesActive() {
+		a.layoutWindow(gtx)
+		return
+	}
+	defer a.tabletLibrarySwitcher(gtx, head)
 	a.inSplit, q.inSplit = true, true
 	a.configurePenDockSplit(q, !wide)
 	if wide {
@@ -283,6 +315,7 @@ func (a *App) layoutPDFPageNotes(gtx C) {
 	}
 	a.keysOff, q.keysOff = a.paneActive, !a.paneActive
 	draw := func(rect image.Rectangle, tag *int, app *App) {
+		app.tabletRadialSetBounds(rect)
 		defer op.Offset(rect.Min).Push(gtx.Ops).Pop()
 		defer clip.Rect{Max: rect.Size()}.Push(gtx.Ops).Pop()
 		g := gtx
@@ -300,6 +333,9 @@ func (a *App) layoutPDFPageNotes(gtx C) {
 			q.pageNoteFitWidth = rect.Dx()
 		}
 		app.layout(g)
+		if wide {
+			s.readerHoverTarget(g, app == q)
+		}
 		pass := pointer.PassOp{}.Push(gtx.Ops)
 		event.Op(gtx.Ops, tag)
 		pass.Pop()
@@ -315,6 +351,8 @@ func (a *App) layoutPDFPageNotes(gtx C) {
 			a.keysOff = false
 			draw(body, leftSide, a)
 		}
+		a.drawStudyPages(gtx, image.Pt(0, head), image.Pt(0, head))
+		a.drawStudyReaderTooltip(gtx)
 		return
 	}
 	left, gutter := pageMarginGeometry(gtx, s.margin)
@@ -323,6 +361,124 @@ func (a *App) layoutPDFPageNotes(gtx C) {
 	if gutter > 0 {
 		a.drawPageMarginHandle(gtx, image.Rect(left, head, left+gutter, sz.Y))
 	}
+	a.drawStudyPages(gtx, image.Pt(0, head), image.Pt(left+gutter, head))
+	a.drawStudyReaderTooltip(gtx)
+}
+
+func (s *pdfPageNotesState) updateReaderHover(gtx C, enabled bool, a *App) {
+	for _, t := range []*struct{ side bool }{&s.hoverLeft, &s.hoverRight} {
+		for {
+			v, ok := gtx.Event(pointer.Filter{Target: t, Kinds: pointer.Enter | pointer.Move})
+			if !ok {
+				break
+			}
+			e := v.(pointer.Event)
+			right := t == &s.hoverRight
+			pane := a
+			if right {
+				pane = a.pane
+			}
+			// Keep the last hovered pane while moving into the shared header.
+			// No writing focus or document position changes on hover.
+			if enabled && e.Source == pointer.Mouse && e.Buttons == 0 && !image.Pt(int(e.Position.X), int(e.Position.Y)).In(pane.tourUI.zoom) {
+				s.hovered, s.hoverRightSide = true, right
+			}
+		}
+	}
+}
+
+func (s *pdfPageNotesState) readerHoverTarget(gtx C, right bool) {
+	t := &s.hoverLeft
+	if right {
+		t = &s.hoverRight
+	}
+	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, t)
+}
+
+func (a *App) studyReaderTarget() *App {
+	if !a.pageNotesActive() {
+		return a
+	}
+	s, q := &a.pageNotes, a.pane
+	// Keep buttons routed to their open popup until it closes.
+	if a.showPages || a.showMenu {
+		return a
+	}
+	if q.showPages || q.showMenu {
+		return q
+	}
+	right := a.paneActive
+	if s.hovered && !a.cfg.TabletLayout.Locked {
+		right = s.hoverRightSide
+	}
+	if right {
+		return q
+	}
+	return a
+}
+
+func (a *App) studyReaderRoot() *App {
+	if a.pageNotesParent != nil {
+		return a.pageNotesParent
+	}
+	if a.pageNotesActive() {
+		return a
+	}
+	return nil
+}
+
+func (a *App) drawStudyPages(gtx C, left, right image.Point) {
+	if !touchUI {
+		return
+	}
+	reader := a.studyReaderTarget()
+	for _, peer := range []*App{a, a.pane} {
+		anchor := image.Rectangle{}
+		if peer == reader {
+			anchor = a.pageNotes.readerAnchor
+		}
+		peer.pagesPopup.anchor = anchor
+		dock := peer.penDockRailRect()
+		if !dock.Empty() {
+			if peer == a {
+				dock = dock.Add(left)
+			} else {
+				dock = dock.Add(right)
+			}
+		}
+		peer.tabletPagesPopup(gtx, dock)
+	}
+}
+
+func (a *App) drawStudyReaderTooltip(gtx C) {
+	s := &a.pageNotes
+	peer := a.studyReaderTarget()
+	if !s.readerMore.Hovered() || s.readerMoreAnchor.Empty() || peer.showMenu || peer.showPages {
+		return
+	}
+	g := gtx
+	g.Constraints.Min = image.Point{}
+	g.Constraints.Max.X = min(g.Dp(184), g.Constraints.Max.X-2*g.Dp(8))
+	if g.Constraints.Max.X <= 0 {
+		return
+	}
+	b := recordWidget(g, func(g C) D {
+		return layout.Inset{Top: 5, Bottom: 5, Left: 8, Right: 8}.Layout(g, func(g C) D {
+			return a.text(g, "More reader actions", cText, 12)
+		})
+	})
+	edge := gtx.Dp(8)
+	x := min(max(edge, s.readerMoreAnchor.Min.X+(s.readerMoreAnchor.Dx()-b.dims.Size.X)/2),
+		gtx.Constraints.Max.X-edge-b.dims.Size.X)
+	y := s.readerMoreAnchor.Max.Y + gtx.Dp(4)
+	if x < edge || y+b.dims.Size.Y > gtx.Constraints.Max.Y-edge {
+		return
+	}
+	defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
+	paint.FillShape(gtx.Ops, cSurface2, clip.UniformRRect(image.Rectangle{Max: b.dims.Size}, gtx.Dp(6)).Op(gtx.Ops))
+	b.call.Add(gtx.Ops)
 }
 
 func (a *App) pageNoteAutosaveDelay() time.Duration {

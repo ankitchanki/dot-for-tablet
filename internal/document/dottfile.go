@@ -294,6 +294,11 @@ func assetDir(filePath string) string {
 	return filepath.Join(base, "dot", "files", hex.EncodeToString(h[:8]))
 }
 
+// An imported archive can contain an optional preview far larger than the
+// 300 × 420 cover we write. Skip that member without expanding it in Home.
+const maxDottPreviewBytes = 8 << 20
+const maxDottPreviewMetaBytes = 64 << 10
+
 // DottPreview returns a .dott file's preview image and page count without
 // reading the whole notebook (for Home).
 func DottPreview(filePath string) (png []byte, pages int, err error) {
@@ -305,22 +310,31 @@ func DottPreview(filePath string) (png []byte, pages int, err error) {
 	for _, f := range zr.File {
 		switch f.Name {
 		case "preview.png":
+			if f.UncompressedSize64 > maxDottPreviewBytes {
+				continue
+			}
 			rc, err := f.Open()
 			if err != nil {
 				return nil, 0, err
 			}
-			png, err = io.ReadAll(rc)
+			preview, err := io.ReadAll(io.LimitReader(rc, maxDottPreviewBytes+1))
 			rc.Close()
 			if err != nil {
 				return nil, 0, err
 			}
+			if len(preview) <= maxDottPreviewBytes {
+				png = preview
+			}
 		case "meta.json":
+			if f.UncompressedSize64 > maxDottPreviewMetaBytes {
+				continue
+			}
 			rc, err := f.Open()
 			if err != nil {
 				continue
 			}
 			var m inkMeta
-			json.NewDecoder(rc).Decode(&m)
+			json.NewDecoder(io.LimitReader(rc, maxDottPreviewMetaBytes)).Decode(&m)
 			rc.Close()
 			pages = m.Pages
 		}

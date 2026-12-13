@@ -35,7 +35,7 @@ type diagnosticState struct {
 }
 
 func init() {
-	paletteSettings = append(paletteSettings, paletteSetting{"About", "Diagnostics", "", "debug lag performance timing report"})
+	paletteSettings = append(paletteSettings, paletteSetting{"Diagnostics", "Diagnostics", "", "debug lag performance timing report"})
 }
 
 func (a *App) diagnosticRows(rows []setting) []setting {
@@ -273,10 +273,12 @@ func (a *App) diagnosticClicks(gtx C) {
 		a.async(func() func() {
 			diagnostics.StopWithResources()
 			data := tabletDiagnosticReport()
-			if len(data) == 0 && results != ([len(tabletChecks)]checkResult{}) {
+			exit := tabletPreviousExit()
+			if len(data) == 0 && (exit != "" || results != ([len(tabletChecks)]checkResult{})) {
 				data = []byte("app_version=" + update.Version + " (tabletdebug; checklist only)\n")
 			}
 			if len(data) != 0 {
+				data = append(data, previousExitSummary(exit)...)
 				data = append(data, diagnosticChecklistReport(results)...)
 			}
 			return func() {
@@ -295,6 +297,17 @@ func tabletDiagnosticReport() []byte {
 		return nil
 	}
 	return append([]byte("app_version="+update.Version+" (tabletdebug)\n"), b...)
+}
+
+// Keep the export categorical. Free-form Android process text is not data
+// we collect or transmit, even if a platform build returns it.
+func previousExitSummary(exit string) string {
+	switch exit {
+	case "not_responding", "java_crash", "native_crash", "low_memory", "user_requested", "signal", "other":
+		return "android_previous_exit_last_30_minutes=" + exit + "\n"
+	default:
+		return ""
+	}
 }
 
 // No raw messages enter the recorder: some errors contain names and paths.

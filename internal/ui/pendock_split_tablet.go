@@ -98,6 +98,9 @@ func (a *App) noteSplitPointer(e pointer.Event, right bool) {
 }
 
 func (a *App) penDockInputActive() bool {
+	if a.penDock.writing.drag {
+		return true
+	}
 	p := &a.penDock
 	return a.cv.InputActive() || p.drag.down ||
 		p.wheel.open && (p.wheel.arcs[0].pressed || p.wheel.arcs[1].pressed)

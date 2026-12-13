@@ -16,6 +16,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -24,6 +25,7 @@ import (
 	"dot/internal/canvas"
 	"dot/internal/document"
 	"dot/internal/export"
+	"dot/internal/ink"
 	stylus "dot/internal/input"
 	"dot/internal/settings"
 )
@@ -141,30 +143,26 @@ func TestPenDockCrescentMirrorsAndGripPersists(t *testing.T) {
 		t.Fatalf("expected edge-anchored single initial arc: %+v", w.card)
 	}
 	h.proof(t, "pendock-left-primary")
-	h.choose(t, 0, dockWheelNib)
-	if w.tab != dockWheelNib {
-		t.Fatal("nib icon did not open secondary ring")
+	selected := a.cv.PenStyle
+	h.choose(t, 0, int(ink.Ballpoint))
+	if a.cv.PenStyle == selected || !w.open || !w.picked || w.arcs[2].n != 0 {
+		t.Fatal("native pen did not switch nib and show only pen settings")
 	}
 	h.proof(t, "pendock-left-nib")
-	selected := a.cv.PenStyle
-	h.choose(t, 1, 1)
-	if a.cv.PenStyle == selected || !w.open {
-		t.Fatal("native pen did not switch nib")
-	}
-	h.choose(t, 0, dockWheelSize)
+	h.choose(t, 1, 0) // Width.
 	before := a.cv.PenWidth
-	h.choose(t, 1, dockWidthUp)
+	h.choose(t, 2, dockWidthUp)
 	if want := dockStepWidth(w.widths(), before, 1); a.cv.PenWidth != want {
 		t.Fatalf("got %g, want %g", a.cv.PenWidth, want)
 	}
-	h.choose(t, 1, dockWidthDown)
+	h.choose(t, 2, dockWidthDown)
 	if a.cv.PenWidth >= before+.01 {
 		t.Fatal("minus did not decrement width")
 	}
-	h.choose(t, 0, dockWheelColor)
 	h.choose(t, 1, 2)
+	h.choose(t, 2, 2)
 	chosen := dockColorKey(a.cv.PenColor)
-	h.choose(t, 1, dockStarColor)
+	h.choose(t, 2, dockStarColor)
 	if len(a.cfg.PenDockColorPins) != 1 || a.cfg.PenDockColorPins[0] != chosen || len(settings.Load().PenDockColorPins) != 1 {
 		t.Fatal("selected color must be pinned in Recent and persisted")
 	}
@@ -174,12 +172,12 @@ func TestPenDockCrescentMirrorsAndGripPersists(t *testing.T) {
 		t.Fatal("expanded palette and pinned order do not match")
 	}
 	h.proof(t, "pendock-left-pins")
-	h.choose(t, 0, dockWheelPresets)
-	h.choose(t, 1, dockSavePreset)
+	h.choose(t, 1, 3)
+	h.choose(t, 2, dockSavePreset)
 	if len(settings.Load().PenFavs) != 1 || settings.Load().PenFavs[0].Color != chosen {
 		t.Fatal("writing preset did not use existing saved favorites")
 	}
-	h.choose(t, 0, dockWheelClose)
+	h.railAction(dockPen)
 	grip := at(p.gripRect)
 	h.swipe(grip, image.Pt(h.size.X-40, grip.Y+25), pointer.Touch)
 	if p.railRect.Max.X != h.size.X || a.cfg.PenDockEdge != "right" || settings.Load().PenDockEdge != "right" || a.doc.Dirty {
@@ -210,8 +208,9 @@ func TestPenDockCrescentContinuouslyRotatesDuringDrag(t *testing.T) {
 	h := testCrescentHarness(t)
 	h.railAction(dockPen)
 	w := &h.a.penDock.wheel
-	h.choose(t, 0, dockWheelColor)
-	s := &w.arcs[1]
+	h.choose(t, 0, int(ink.Ballpoint))
+	h.choose(t, 1, 2)
+	s := &w.arcs[2]
 	before := h.a.cv.PenColor
 	p, ok := dockHit(s, 1)
 	if !ok {
@@ -296,7 +295,7 @@ func TestPenDockCrescentHitsOnlyOccupiedArea(t *testing.T) {
 	if !w.open {
 		t.Fatal("wheel didn't open")
 	}
-	p, ok := dockHit(&w.arcs[0], dockWheelNib)
+	p, ok := dockHit(&w.arcs[0], int(a.cv.PenStyle))
 	if !ok {
 		t.Fatal("missing nib icon")
 	}
@@ -362,12 +361,17 @@ func TestPenDockCrescentOnPDFWithInsets(t *testing.T) {
 	}
 	tap(image.Pt(r.Min.X+r.Dx()/2, r.Min.Y+26))
 	w := &a.penDock.wheel
-	l, ok := dockHit(&w.arcs[0], dockWheelSize)
+	l, ok := dockHit(&w.arcs[0], int(ink.Ballpoint))
 	if !w.open || !ok {
 		t.Fatal("offset event didn't reach PenDock's first ring")
 	}
 	tap(l)
-	if w.tab != dockWheelSize || w.arcs[1].n < 3 {
+	width, ok := dockHit(&w.arcs[1], 0)
+	if !ok {
+		t.Fatal("no width control after nib selection")
+	}
+	tap(width)
+	if w.tab != dockWheelSize || w.arcs[2].n < 3 {
 		t.Fatal("nested width menu did not receive inset-adjusted event")
 	}
 	h.proof(t, "pendock-pdf-width")
@@ -386,5 +390,130 @@ func TestPenDockWidthStepNeverReversesAtBoundaries(t *testing.T) {
 		if got := dockStepWidth(wheelPenWidths[:], tc.start, tc.step); got != tc.want {
 			t.Fatalf("width %g step %d=%g want %g", tc.start, tc.step, got, tc.want)
 		}
+	}
+}
+
+func (h *dockFrameHarness) semanticTap(t *testing.T, description string) {
+	t.Helper()
+	for _, node := range h.r.AppendSemantics(nil) {
+		if node.Desc.Description == description {
+			at := node.Desc.Bounds.Min.Add(node.Desc.Bounds.Size().Div(2))
+			h.tap(at)
+			return
+		}
+	}
+	t.Fatalf("menu does not expose %q", description)
+}
+
+func TestPenDockPenHierarchyCustomColorAndProfiles(t *testing.T) {
+	h := testCrescentHarness(t)
+	a := h.a
+	a.cv.SetTool(canvas.Hand)
+	h.frame()
+	h.railAction(dockPen)
+	w := &a.penDock.wheel
+	if !w.open || a.cv.Tool != canvas.Pen || w.arcs[0].n == 0 || w.arcs[1].n+w.arcs[2].n != 0 {
+		t.Fatal("the first Pen tap must show only nib types")
+	}
+	for _, hit := range w.arcs[0].hits[:w.arcs[0].n] {
+		if hit.choice < 0 || hit.choice >= len(ink.StyleNames) {
+			t.Fatal("initial pen arc includes a non-nib choice")
+		}
+	}
+	before := a.cv.PenColor
+	width := a.cv.PenWidth
+	h.choose(t, 0, int(ink.Ballpoint))
+	if a.cv.PenStyle != ink.Ballpoint || w.arcs[1].n != 4 || w.arcs[2].n != 0 {
+		t.Fatal("nib tap must open exactly four pen settings, without swatches")
+	}
+	h.choose(t, 1, 0)
+	h.choose(t, 2, dockWidthUp)
+	ballWidth := a.cv.PenWidth
+	if ballWidth <= width {
+		t.Fatal("PenDock width adjustment did not set the selected nib")
+	}
+	h.choose(t, 1, 1)
+	h.choose(t, 2, 0)
+	if a.cv.SnapShapes {
+		t.Fatal("freehand should turn off shape snapping")
+	}
+	h.choose(t, 1, 2)
+	if w.tab != dockWheelColor || w.arcs[2].n < 4 || w.arcs[1].n != 4 {
+		t.Fatal("palette must occupy an independent third ring")
+	}
+	h.proof(t, "pendock-pen-three-arcs")
+	h.choose(t, 2, dockCustomColor)
+	if w.picker == nil {
+		t.Fatal("color arc lacks a working custom picker")
+	}
+	h.proof(t, "pendock-custom-picker")
+	// Clicking a vivid hue from the default dark pen previews a colored
+	// draft; the actual pen remains untouched until Apply.
+	h.tap(h.size.Div(2).Add(image.Pt(68, -19)))
+	draft := w.picker.Color()
+	if draft.R <= draft.G || draft.R <= draft.B || draft.R < 125 || a.cv.PenColor != before {
+		t.Fatalf("dark starting color should not block hue preview: %v", draft)
+	}
+	h.r.Source().Execute(key.FocusCmd{Tag: &w.picker.hex})
+	w.picker.hex.SetText("#4C28F0")
+	h.semanticTap(t, "Cancel custom color")
+	if w.picker != nil || a.cv.PenColor != before || a.doc.Dirty {
+		t.Fatal("dismissed custom drafts must not change ink or the document")
+	}
+	h.choose(t, 2, dockCustomColor)
+	h.r.Source().Execute(key.FocusCmd{Tag: &w.picker.hex})
+	w.picker.hex.SetText("#4C28F0")
+	h.semanticTap(t, "Apply custom color")
+	chosen, _ := parseHex("#4C28F0")
+	if w.picker != nil || a.cv.PenColor != chosen || len(a.recentColors) == 0 || a.recentColors[0] != chosen {
+		t.Fatal("custom color must apply and move to Recent")
+	}
+	h.choose(t, 0, int(ink.Fountain))
+	if a.cv.PenWidth != width || a.cv.PenColor != before || w.arcs[2].n != 0 {
+		t.Fatal("switching nibs must restore that nib's profile and dismiss stale details")
+	}
+	h.choose(t, 0, int(ink.Ballpoint))
+	if a.cv.PenWidth != ballWidth || a.cv.PenColor != chosen || a.cv.SnapShapes || a.doc.Dirty {
+		t.Fatal("size, pattern and color must be remembered independently per nib")
+	}
+	if len(settings.Load().PenDockPenProfiles) < 2 {
+		t.Fatal("per-nib settings did not persist")
+	}
+	h.choose(t, 1, 2)
+	h.choose(t, 2, dockCustomColor)
+	if a.backDestination() != backPenDock {
+		t.Fatal("Android Back should dismiss the picker instead of leaving the notebook")
+	}
+	(backGesture{commit: true}).apply(a, backPenDock)
+	if w.picker != nil || !w.open || w.tab != dockWheelColor {
+		t.Fatal("Android Back should leave the color arc open after picker dismissal")
+	}
+}
+
+func TestPenDockPenOptionsFitShortSplitPane(t *testing.T) {
+	h := testCrescentHarness(t)
+	h.size = image.Pt(335, 270)
+	h.frame()
+	a := h.a
+	a.penDockToggleWheel(false)
+	h.frame()
+	w := &a.penDock.wheel
+	h.choose(t, 0, int(a.cv.PenStyle))
+	if !w.picked || w.arcs[1].n != 4 {
+		t.Fatalf("first nib blocked in short pane: rail %v wheel %v chosen %v", a.penDock.railRect, w.card, w.picked)
+	}
+	for _, hit := range w.arcs[1].hits[:w.arcs[1].n] {
+		if !hit.rect.In(image.Rectangle{Max: h.size}) {
+			t.Fatalf("second arc option clipped at %v", hit.rect)
+		}
+	}
+	h.choose(t, 1, 2)
+	h.choose(t, 2, dockCustomColor)
+	if w.picker == nil {
+		t.Fatal("compact picker did not open")
+	}
+	h.semanticTap(t, "Cancel custom color")
+	if w.picker != nil || a.doc.Dirty {
+		t.Fatal("compact picker didn't close cleanly")
 	}
 }
