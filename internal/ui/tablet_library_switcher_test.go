@@ -164,6 +164,10 @@ func TestTabletLibrarySwitchSavesBeforeReplacingNotebook(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.path = old
+	// Reserve a pending autosave before the final edit. Complete it after
+	// switching, to model a slow PDF thumbnail/encoding worker.
+	olderSnapshot := a.doc.Snapshot()
+	olderAutoSave := reserveNotebookSave(old)
 	a.doc.Pages[0].Height = 382
 	a.doc.Dirty = true
 	initial := a.doc
@@ -189,5 +193,12 @@ func TestTabletLibrarySwitchSavesBeforeReplacingNotebook(t *testing.T) {
 	}
 	if a.path != next || a.doc == initial {
 		t.Fatal("saved but did not switch")
+	}
+	if err := olderAutoSave(olderSnapshot); err != errSaveSuperseded {
+		t.Fatalf("an older autosave was not discarded: %v", err)
+	}
+	saved, err = document.OpenFile(old)
+	if err != nil || saved.Pages[0].Height != 382 {
+		t.Fatalf("older autosave overwrote final notebook after switching: %v", err)
 	}
 }

@@ -1407,9 +1407,21 @@ func (a *App) exportBytes(name string, data []byte, msg string) {
 // writeAtomic writes via a temp file + rename so a crash never leaves a
 // half-written notebook.
 func writeAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	// Stage in the same directory for an atomic rename. Give each writer
+	// its own file, even when it doesn't use the notebook save queue.
+	f, err := os.CreateTemp(filepath.Dir(path), ".dot-write-*")
+	if err != nil {
 		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	return os.Rename(tmp, path)
 }

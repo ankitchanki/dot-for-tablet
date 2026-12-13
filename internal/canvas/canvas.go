@@ -1200,6 +1200,17 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 		if !c.pageTurn.start.IsZero() && (e.Kind == pointer.Press || e.Kind == pointer.Scroll) {
 			c.pageTurn, c.scrolling = pdfPageTurn{}, false
 		}
+		// A Cancel ends the whole pointer stream (Gio may omit its
+		// source and ID). Handle it before touch/zoom can consume it.
+		if e.Kind == pointer.Cancel {
+			if c.fingers != nil {
+				c.fingers.clearTouches()
+				c.pen(e, c.fingers)
+			}
+			c.cancelGesture()
+			c.hovering = false
+			continue
+		}
 		if touchUI && c.touch(gtx, e) {
 			continue
 		}
@@ -1288,13 +1299,7 @@ func (c *Canvas) handleEvents(gtx layout.Context) {
 			c.drag(gtx, e)
 			c.release(gtx, e)
 			c.zoomRelease(wrote)
-		case pointer.Cancel:
-			c.penPan = stylusPan{}
-			if c.gesture != gPan {
-				c.release(gtx, e)
-			}
-			c.gesture = gNone
-			c.zoomRelease(nil)
+
 		}
 	}
 }

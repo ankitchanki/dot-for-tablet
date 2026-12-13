@@ -338,6 +338,61 @@ func (c *Canvas) release(gtx layout.Context, e pointer.Event) {
 	c.gesture, c.live, c.gPage, c.hot, c.guides = gNone, nil, nil, [2]*document.Stroke{}, nil
 }
 
+// cancelGesture rolls back any live edits and removes transient overlays.
+// It never uses release: release is the commit path for a finished gesture.
+func (c *Canvas) cancelGesture() {
+	c.penPan = stylusPan{}
+	if c.zoom != nil {
+		c.zoom.moving, c.zoom.inPanel = false, false
+	}
+	switch c.gesture {
+	case gBend:
+		if b := c.bend; b != nil {
+			delete(c.skip, b.old)
+			if b.label != nil {
+				delete(c.skip, b.label)
+			}
+			c.gPage.Touch()
+		}
+	case gErase:
+		// Eraser commands were applied live, but not pushed to history.
+		c.erased.Revert(c.Doc)
+	case gLaser:
+		if n := len(c.lasers); n > 0 {
+			c.lasers = c.lasers[:n-1]
+		}
+	case gMove, gScale, gStretch, gRotate:
+		c.unliftSelection()
+	case gCrop:
+		if c.crop != nil && c.crop.handle >= 0 {
+			c.crop.rect, c.crop.handle = c.crop.dragStart, -1
+		}
+	}
+	c.gesture, c.live, c.gPage, c.hot, c.guides = gNone, nil, nil, [2]*document.Stroke{}, nil
+	c.bend, c.conn = nil, nil
+	c.erased, c.eraseLayer, c.eraseLayerOnly = nil, nil, false
+	c.liveStale, c.snapped, c.inkPreviewEligible, c.stylusStrokeReal = false, false, false, false
+}
+
+func (c *Canvas) unliftSelection() {
+	s := c.sel
+	if s == nil || !s.lifted {
+		return
+	}
+	for _, item := range s.items {
+		delete(c.skip, item.item)
+	}
+	for _, f := range s.followers {
+		delete(c.skip, f.old)
+		if f.label != nil {
+			delete(c.skip, f.label)
+		}
+	}
+	s.lifted, s.followers, s.drawing, s.drawn = false, nil, nil, op.CallOp{}
+	s.move, s.scale, s.rot, s.sx, s.sy = f32.Point{}, 1, 0, 1, 1
+	s.page.Touch()
+}
+
 // refreshLive updates the stroke being written from the pen engine, once
 // a frame: a pen can deliver several samples a frame, and the preview,
 // which costs more as the stroke grows, is only drawn once.

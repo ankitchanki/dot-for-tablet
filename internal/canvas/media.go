@@ -129,12 +129,13 @@ func (c *Canvas) addAndSelect(page *document.Page, it document.Item) {
 // ---- crop ----
 
 type cropState struct {
-	page   *document.Page
-	layer  *document.Layer
-	el     *document.RawElement
-	box    document.Rect // the image's current box
-	rect   document.Rect // crop rectangle, inside box
-	handle int           // dragged handle, -1 = none
+	page      *document.Page
+	layer     *document.Layer
+	el        *document.RawElement
+	box       document.Rect // the image's current box
+	rect      document.Rect // crop rectangle, inside box
+	dragStart document.Rect // rectangle before the active handle drag
+	handle    int           // dragged handle, -1 = none
 }
 
 // CanCrop reports whether the selection is a single image.
@@ -228,7 +229,7 @@ func (c *Canvas) cropPress(screen f32.Point) bool {
 	cr := c.crop
 	for i, h := range cr.handles() {
 		if d := c.toScreen(cr.page, h).Sub(screen); d.X*d.X+d.Y*d.Y < 16*16 {
-			cr.handle = i
+			cr.handle, cr.dragStart = i, cr.rect
 			return true
 		}
 	}
